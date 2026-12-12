@@ -31,9 +31,24 @@ private func said(_ n: WNode) -> String { n.words }
 
 @MainActor
 struct WeftTreeTests {
+    @Test func onlyBareFluidControlsGetAReplyCard() throws {
+        let field: JSON = ["t": "input", "id": "f", "name": "name", "kind": "text"]
+        let bare = box("group", [words("label", "Your name"), field])
+        var form = try #require(WeftView(view(bare)))
+        #expect(form.replyCard)
+        form.dark = false
+        #expect(!form.replyCard)
+        form.dark = nil
+        form.width = .px(290)
+        #expect(!form.replyCard)
+        let custom = box("outer", [box("panel", [bare], s: ["bw": [1, 1, 1, 1]])])
+        #expect(try #require(WeftView(view(custom))).replyCard == false)
+        #expect(try #require(WeftView(view(words("total", "48"), logic: true))).replyCard == false)
+    }
+
     @Test func everyGalleryViewReads() {
         let all = Sample.views
-        #expect(all.count == 60)
+        #expect(all.count == 61)
         for (name, v) in all {
             #expect(WeftView(v) != nil, "\(name) didn't read")
         }

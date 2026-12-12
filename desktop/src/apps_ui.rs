@@ -108,6 +108,7 @@ impl Loom {
     /// as for an agent's page, and the browser and computer to their small windows. The
     /// chat stays as it was. Another app open here closes.
     pub(super) fn show_app(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.keep_panel(Some(ChatPanel::App(id.to_string())));
         let open = self.model.apps.id();
         if open.as_deref() != Some(id) {
             if open.is_some() {
@@ -141,6 +142,7 @@ impl Loom {
         self.menu = None;
         self.screen = Screen::Chat;
         self.model.open_about(&agent, &conversation);
+        self.keep_panel(self.model.apps.id().map(ChatPanel::App));
         self.fetch();
         self.refresh_rows(cx);
         cx.notify();
@@ -447,6 +449,9 @@ impl Loom {
 
     /// Closes the app open on its own, wherever it shows.
     fn close_app_here(&mut self, cx: &mut Context<Self>) {
+        if self.app_where() == Some(AppAt::Beside) || self.app_at == AppAt::Big {
+            self.keep_panel(None);
+        }
         if let Some(f) = self.model.close_app() {
             self.send(f);
         }
@@ -462,6 +467,9 @@ impl Loom {
                 self.show_app(&id, cx);
                 return;
             }
+        }
+        if to == AppAt::Small {
+            self.keep_panel(None);
         }
         self.app_at = to;
         cx.notify();
@@ -575,7 +583,7 @@ impl Loom {
         let mut buttons = div().flex().flex_none().items_center().gap(px(2.0));
         if small {
             buttons = buttons.child(
-                button("beside", Ico::PanelRight, "Back beside the chat")
+                button("beside", Ico::PanelRight, "Split")
                     .on_click(cx.listener(|this, _, _, cx| this.move_app(AppAt::Beside, cx))),
             );
         } else {
@@ -585,10 +593,10 @@ impl Loom {
                         .on_click(cx.listener(|this, _, _, cx| this.move_app(AppAt::Small, cx))),
                 )
                 .child(if at == AppAt::Big {
-                    button("big", Ico::Minimize2, "Back beside the chat")
+                    button("big", Ico::Minimize2, "Split")
                         .on_click(cx.listener(|this, _, _, cx| this.move_app(AppAt::Beside, cx)))
                 } else {
-                    button("big", Ico::Maximize2, "Full screen")
+                    button("big", Ico::Maximize2, "Focus")
                         .on_click(cx.listener(|this, _, _, cx| this.move_app(AppAt::Big, cx)))
                 });
         }
@@ -699,9 +707,16 @@ impl Loom {
             .flex()
             .flex_col()
             .relative()
-            .border_l_1()
+            .rounded(px(radius::CARD))
+            .border_1()
             .border_color(p.line)
-            .bg(p.bg)
+            .bg(motion::mix(
+                p.bg,
+                self.app_shown()
+                    .3
+                    .map_or(p.ink_3, |a| thread::color(&a.color, p.dark)),
+                0.07,
+            ))
             .child(self.side_edge(width, cx))
             .child(self.app_head(AppAt::Beside, cx))
             .child(

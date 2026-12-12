@@ -1,0 +1,11 @@
+<view title="Delivery details">
+  <FormCard title="Delivery details" layout="rows" send="Use these details" fields={[
+    {"label":"Name","icon":"user","value":"Ingrid","required":true},
+    {"label":"Day","icon":"calendar-days","kind":"date","value":"2026-12-12"},
+    {"label":"Time","icon":"clock","kind":"select","options":["Morning","Afternoon"]},
+    {"label":"Ring the bell","kind":"toggle","value":true}
+  ]}>
+    <FormRow label="Floor" icon="building"><input type="number" name="Floor" min="0" value="2" class="border-0 px-0 text-base" /></FormRow>
+    <FormNote slot="footer" placeholder="Directions" />
+  </FormCard>
+</view>

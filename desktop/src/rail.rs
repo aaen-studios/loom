@@ -35,11 +35,11 @@ fn file(dir: &str) -> std::path::PathBuf {
 /// Whether a window `window` wide is too narrow for the whole sidebar beside the chat
 /// and whatever else is open beside it, `beside` wide at the least.
 pub fn narrow(window: f32, beside: f32) -> bool {
-    window < layout::SIDEBAR + CHAT_LEAST + beside
+    window < (layout::SIDEBAR + CHAT_LEAST + beside).max(1190.)
 }
 
 impl Sidebar {
-    /// As the person left it in `dir`, or whole if they never collapsed it.
+    /// As the person left it in `dir`, or the floating rail on first launch.
     pub fn load(dir: &str) -> Sidebar {
         Sidebar::from_kept(&std::fs::read_to_string(file(dir)).unwrap_or_default())
     }
@@ -50,7 +50,7 @@ impl Sidebar {
 
     fn from_kept(text: &str) -> Sidebar {
         Sidebar {
-            collapsed: text.trim() == "rail",
+            collapsed: text.trim() != "whole",
             opened_narrow: false,
         }
     }
@@ -100,7 +100,7 @@ impl Sidebar {
 
     /// How wide it is: the whole sidebar's width (given any dragged width), or the rail's.
     pub fn width(&self, window: f32, beside: f32, dragged: Option<f32>) -> f32 {
-        if self.railed(window, beside) {
+        if self.collapsed || narrow(window, beside) {
             layout::RAIL
         } else {
             sidebar_width(window, beside, dragged)
@@ -118,8 +118,8 @@ mod tests {
     const NARROW: f32 = 560.0;
 
     #[test]
-    fn it_is_whole_until_the_person_collapses_it_and_that_is_kept() {
-        assert_eq!(Sidebar::from_kept(""), Sidebar::default());
+    fn it_starts_compact_and_keeps_an_explicit_choice() {
+        assert!(Sidebar::from_kept("").railed(WIDE, 0.0));
         assert!(!Sidebar::default().railed(WIDE, 0.0));
         let mut s = Sidebar::default();
         s.toggle(WIDE, 0.0);
@@ -133,11 +133,11 @@ mod tests {
 
     #[test]
     fn a_window_too_narrow_for_the_sidebar_and_the_chat_collapses_it() {
-        let least = layout::SIDEBAR + CHAT_LEAST;
+        let least = 1190.;
         assert!(narrow(least - 1.0, 0.0));
         assert!(!narrow(least, 0.0));
         // A panel open beside the chat needs room too.
-        assert!(narrow(least + 100.0, 320.0));
+        assert!(narrow(least + 100.0, 900.0));
         let s = Sidebar::default();
         assert!(s.railed(NARROW, 0.0));
         assert_eq!(s.width(NARROW, 0.0, None), layout::RAIL);
@@ -156,6 +156,7 @@ mod tests {
         let mut s = Sidebar::default();
         s.toggle(NARROW, 0.0);
         assert!(!s.railed(NARROW, 0.0) && !s.collapsed);
+        assert_eq!(s.width(NARROW, 0., None), layout::RAIL);
         // Once there's room, that's forgotten, and the next narrow window collapses it.
         assert!(s.fit(WIDE, 0.0));
         assert!(s.railed(NARROW, 0.0));

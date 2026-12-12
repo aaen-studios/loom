@@ -41,10 +41,10 @@ extension Sample {
             default: return a
             }
         }
-        agents.insert(["id": "a_9", "name": "Casper", "color": "coral", "shape": "knot", "acp_agent": "claude", "permission": "ask", "pinned": 1795187000000,
+        agents.insert(["id": "a_9", "name": "Casper", "color": "coral", "acp_agent": "claude", "permission": "ask", "pinned": 1795187000000,
                        "for": "Plans the week, the calendar and the mail."], at: 0)
         agents += [
-            ["id": "a_7", "name": "Ledger", "color": "gold", "shape": "coil", "acp_agent": "claude", "permission": "ask", "private": true,
+            ["id": "a_7", "name": "Ledger", "color": "gold", "shape": "Otto", "acp_agent": "claude", "permission": "ask", "private": true,
              "for": "Keeps the money: bills, the budget and receipts."],
             ["id": "a_8", "name": "Scout", "color": "teal", "acp_agent": "claude", "permission": "auto",
              "for": "Looks things up on the web and sums them up."],

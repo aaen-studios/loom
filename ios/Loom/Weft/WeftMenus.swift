@@ -308,8 +308,6 @@ struct WeftSheet: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 8) {
-                        ThreadView(mood: .idle, color: ctx.theme.tint)
-                            .frame(width: 22, height: 10)
                         Text(view.title)
                             .font(Fonts.ui(17, .semibold))
                             .foregroundStyle(P.ink)

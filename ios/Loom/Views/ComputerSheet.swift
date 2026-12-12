@@ -68,8 +68,7 @@ struct ComputerSheet: View {
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 6) {
                         if let agent {
-                            ThreadView(mood: model.mood(agent.id), color: P.thread(agent.color))
-                                .frame(width: 18, height: 10)
+                            AgentThread(agent: agent, width: 24)
                         }
                         Text(agent?.name ?? "")
                             .font(Fonts.ui(Tokens.PhoneSize.body, .semibold))

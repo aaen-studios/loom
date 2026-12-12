@@ -37,6 +37,8 @@
 //     opts.sound  false: the view plays no sound, and nothing for its sounds is set up or
 //       fetched (loom.rip).
 //     opts.message  the message the view is in, which its `view.sound` frames name.
+//     opts.reply  add Loom's surface to unframed interactive content in a reply,
+//       never to a picture, export or standalone app.
 //     opts.live  for a page where someone can act on a live view (docs/weft.md, "Live views"):
 //       its line under the view, from `view.live`, as the apps draw it, its controls
 //       calling opts.live.act(command, live) with "live.run", "live.renew", "live.pause",
@@ -122,12 +124,13 @@
 @keyframes weft-bounce{0%,100%{transform:translateY(-25%);animation-timing-function:cubic-bezier(.8,0,1,1)}50%{transform:none;animation-timing-function:cubic-bezier(0,0,.2,1)}}
 @keyframes weft-ping{75%,100%{transform:scale(2);opacity:0}}
 @keyframes weft-shimmer{0%,100%{opacity:1}50%{opacity:.55}}
-.weft-live{display:flex;align-items:center;gap:var(--space-m,12px);min-height:22px;padding-top:var(--space-s,8px);font-size:var(--size-caption,12px);line-height:16px;color:var(--ink-3)}
-.weft-live-words{position:relative;display:flex;align-items:center;gap:6px;flex:1;min-width:0;overflow:hidden;white-space:nowrap}
+.weft-card{border-radius:22px;background:color-mix(in srgb,var(--weft-accent) 6.5%,var(--bg))}
+.weft-live{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-m,12px);min-height:22px;padding-top:var(--space-s,8px);font-size:var(--size-caption,12px);line-height:16px;color:var(--ink-3)}
+.weft-live-words{position:relative;display:flex;align-items:center;gap:6px;flex:1 1 240px;min-width:0}
 .weft-live-words svg{flex:none;overflow:visible}
 .weft-live-dot{padding:0 5px}
-.weft-live-acts{display:flex;align-items:center;gap:2px;flex:none}
-.weft-live-b{padding:2px var(--space-s,8px);border-radius:var(--radius-row,6px);font-size:var(--size-caption,12px);font-weight:500;color:var(--ink-2)}
+.weft-live-acts{display:flex;align-items:center;gap:2px;flex-wrap:wrap;margin-left:auto}
+.weft-live-b{padding:5px var(--space-s,8px);border-radius:var(--radius-row,10px);font-size:var(--size-caption,12px);font-weight:500;color:var(--ink-2)}
 .weft-live-b:hover{background:var(--hover);color:var(--ink)}
 @keyframes weft-spin-slow{to{transform:rotate(360deg)}}
 @keyframes weft-pop{0%{transform:scale(.5);opacity:0}100%{transform:scale(1);opacity:1}}
@@ -2504,7 +2507,7 @@
     let now = n.id in cx.state.values ? cx.state.values[n.id] : String(n.value ?? "");
     if (n.style === "segmented" || options.length <= 1) {
       // The app's own segments, as settings has them, on its track.
-      apply(el, [["display", "flex"], ["flex-direction", "row"], ["padding", "2px"], ["gap", "2px"], ["border-radius", "8px"], ["background", "var(--raised-2)"], ["width", "100%"]]);
+      apply(el, [["display", "flex"], ["flex-direction", "row"], ["padding", "2px"], ["gap", "2px"], ["border-radius", "12px"], ["background", "var(--raised-2)"], ["width", "100%"]]);
       apply(el, decls(s, cx));
       el.setAttribute("role", "radiogroup");
       if (n.label) el.setAttribute("aria-label", n.label);
@@ -2514,7 +2517,7 @@
         b.className = "weft-b weft-seg";
         b.setAttribute("role", "radio");
         b.textContent = o.label;
-        b.style.cssText = "flex:1 1 0;display:flex;align-items:center;justify-content:center;height:26px;padding:0 12px;border-radius:6px;font-size:12.5px;min-width:0;white-space:nowrap";
+        b.style.cssText = "flex:1 1 0;display:flex;align-items:center;justify-content:center;height:26px;padding:0 12px;border-radius:10px;font-size:var(--size-small,14px);min-width:0;white-space:nowrap";
         b.addEventListener("click", () => {
           now = o.value;
           paintSegs();
@@ -2594,9 +2597,9 @@
     sw.type = "button";
     sw.className = "weft-b";
     sw.setAttribute("role", "switch");
-    sw.style.cssText = "position:relative;flex:none;width:38px;height:22px;margin-top:max(0px,calc((1lh - 22px) / 2));border-radius:6px;transition:background-color .15s";
+    sw.style.cssText = "position:relative;flex:none;width:38px;height:22px;margin-top:max(0px,calc((1lh - 22px) / 2));border-radius:12px;transition:background-color .15s";
     const knob = div();
-    knob.style.cssText = "position:absolute;top:3px;width:16px;height:16px;border-radius:4px;box-shadow:0 1px 2px rgba(0,0,0,.15);transition:left .15s,background-color .15s";
+    knob.style.cssText = "position:absolute;top:3px;width:16px;height:16px;border-radius:50%;box-shadow:0 1px 2px rgba(0,0,0,.15);transition:left .15s,background-color .15s";
     sw.appendChild(knob);
     const show = () => {
       sw.setAttribute("aria-checked", String(on));
@@ -2639,7 +2642,7 @@
     const titles = Array.isArray(n.titles) ? n.titles.map(String) : [];
     const bar = div();
     bar.setAttribute("role", "tablist");
-    bar.style.cssText = "display:flex;flex-direction:row;column-gap:16px;border-bottom:1px solid var(--line)";
+    bar.style.cssText = "display:flex;flex-wrap:wrap;align-self:flex-start;max-width:100%;gap:2px;padding:2px;border-radius:12px;background:var(--raised-2)";
     const panels = kids(n).map((k) => {
       const p = div();
       p.setAttribute("role", "tabpanel");
@@ -2653,7 +2656,7 @@
       b.className = "weft-b weft-tab";
       b.setAttribute("role", "tab");
       b.textContent = t;
-      b.style.cssText = "padding:0 0 6px;margin-bottom:-1px;font-size:13px;border-bottom:2px solid transparent;transition:color .15s";
+      b.style.cssText = "padding:0 10px;min-height:26px;border-radius:10px;font-size:13px;transition:color .15s";
       b.addEventListener("click", () => {
         cx.state.picked[n.id] = i;
         show();
@@ -2667,9 +2670,10 @@
         const on = i === now;
         b.setAttribute("aria-selected", String(on));
         b.tabIndex = on ? 0 : -1;
-        b.style.color = on ? "var(--ink)" : "var(--ink-3)";
+        b.style.color = on ? "var(--ink)" : "var(--ink-2)";
         b.style.fontWeight = on ? "500" : "400";
-        b.style.borderBottomColor = on ? "var(--ink)" : "transparent";
+        b.style.background = on ? (cx.dark ? "var(--line-strong)" : "var(--bg)") : "transparent";
+        b.style.boxShadow = on ? "0 1px 2px rgba(0,0,0,.06)" : "none";
       });
       panels.forEach((p, i) => (p.style.display = i === now ? "contents" : "none"));
     };
@@ -3787,7 +3791,10 @@
       if (s.mark === "line" || s.mark === "area") {
         const raw = rows("points");
         const pts = raw.map((q) => [fx(+q[0] || 0), fy(+q[1] || 0)]);
-        if (pts.length < 2) return;
+        const markers = () => {
+          if (s.dots === true) for (const [cx, cy] of pts) add("circle", { cx, cy, r: 3 }, `fill:var(--bg);stroke:${c};stroke-width:1.6`);
+        };
+        if (pts.length < 2) return markers();
         const smooth = s.curve === "smooth";
         if (s.mark === "area") {
           let d = through(pts, smooth);
@@ -3796,6 +3803,7 @@
           add("path", { d: d + "Z" }, `fill:${c};fill-opacity:.18;stroke:none`);
         }
         add("path", { d: through(pts, smooth) }, `fill:none;stroke:${c};stroke-width:${ch.kind === "sparkline" ? 1.5 : 2};stroke-linejoin:round;stroke-linecap:round`);
+        markers();
       } else if (s.mark === "bar") {
         for (const q of rows("bars")) {
           const l = fx(+q[0] || 0), r = fx(+q[1] || 0), top = fy(+q[3] || 0), bot = fy(+q[2] || 0);
@@ -5753,40 +5761,15 @@
     return { mark, parts, acts, tip };
   }
 
-  // The thread at the line's start: a short wave in the agent's colour, held at both ends,
-  // moving while it updates; flat and quiet when paused or ended; a warning when it failed.
+  // Updating is already in the text. A still mark needs no animation loop.
   function liveMark(mark) {
     if (mark === "warn") {
       const s = svgEl("svg", { width: 16, height: 12, viewBox: "-4 0 32 24", fill: "none", stroke: "var(--warn)", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" });
       s.innerHTML = ALERT;
       return s;
     }
-    const W = 16, H = 10, STROKE = 1.6, SWING = mark === "flat" ? 0 : 2.6;
-    const s = svgEl("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}` });
-    const path = svgEl("path", { fill: "none", stroke: mark === "flat" ? "var(--ink-3)" : "var(--weft-accent)", "stroke-width": STROKE, "stroke-linecap": "round" });
-    const at = (phase) => {
-      let d = "";
-      for (let i = 0; i <= 32; i++) {
-        const u = i / 32;
-        const hold = Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.6);
-        const y = Math.sin(Math.PI * 2 * u - phase) * SWING * hold;
-        d += `${i ? "L" : "M"}${(STROKE / 2 + u * (W - STROKE)).toFixed(2)} ${(H / 2 - y).toFixed(2)}`;
-      }
-      path.setAttribute("d", d);
-    };
-    at(0);
-    s.appendChild(path);
-    const still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (mark === "fast" && !still && typeof requestAnimationFrame === "function") {
-      let seen = false, frames = 0;
-      const step = (t) => {
-        if (path.isConnected) seen = true;
-        else if (seen || ++frames > 600) return;
-        at((t / 1000) * 1.4 * Math.PI * 2);
-        requestAnimationFrame(step);
-      };
-      requestAnimationFrame(step);
-    }
+    const s = svgEl("svg", { width: 7, height: 7 });
+    s.appendChild(svgEl("circle", { cx: 3.5, cy: 3.5, r: 3.5, fill: mark === "flat" ? "var(--ink-3)" : "var(--weft-accent)" }));
     return s;
   }
 
@@ -5798,7 +5781,6 @@
     const words = div("weft-live-words");
     words.appendChild(liveMark(line.mark));
     const said = div();
-    said.style.display = "flex";
     said.style.minWidth = "0";
     line.parts.forEach(([w, warn], i) => {
       if (i) {
@@ -6498,6 +6480,22 @@
     }
   }
 
+  // Match View::reply_card on desktop. Look through single-child layout wrappers
+  // so an author's own frame (even a dark-only one) never gets a second frame.
+  function replyCard(view) {
+    if (view.scheme || (view.width && view.width !== "fill")) return false;
+    for (let n = view.tree; n; n = kids(n).length === 1 ? kids(n)[0] : null) {
+      const framed = (s) => s && (s.bg || s.ring || s.shadow?.length || s.bw?.some?.((w) => w > 0));
+      if (framed(n.s) || Object.values(n.v || {}).some(framed)) return false;
+    }
+    const controls = (n) => !!n && (n.press || n.drop || n.sort || n.form ||
+      ["input", "select", "toggle", "tabs"].includes(n.t) ||
+      (n.t === "chart" && (n.pick || n.brush)) ||
+      (n.t === "table" && (n.edit || n.rows?.some((r) => r.cells?.some((c) => c.c?.some(controls))))) ||
+      kids(n).some(controls));
+    return view.live || controls(view.tree);
+  }
+
   function render(view, root, opts) {
     if (!root || !view || typeof view !== "object") return;
     ensureCss();
@@ -6537,7 +6535,16 @@
       container.style.colorScheme = view.scheme;
       container.setAttribute("data-weft-scheme", view.scheme);
     }
-    const room = contentWidth(root);
+    const valid = fits(view.tree);
+    const card = opts.reply && valid && replyCard(view);
+    const inset = (w) => card ? (w < 400 ? 12 : 20) : 0;
+    const available = (w) => Math.max(0, w - 2 * inset(w));
+    const outer = contentWidth(root);
+    const room = available(outer);
+    if (card) {
+      container.classList.add("weft-card");
+      container.style.padding = `16px ${inset(outer)}px`;
+    }
     if (view.width === "fit") {
       container.style.width = "fit-content";
       container.style.maxWidth = "100%";
@@ -6575,7 +6582,7 @@
     }
     let tree = null;
     try {
-      if (fits(view.tree)) tree = node(view.tree, cx);
+      if (valid) tree = node(view.tree, cx);
     } catch (e) {
       console.error(e);
     }
@@ -6624,8 +6631,9 @@
     if (typeof ResizeObserver === "function" && view.width !== "fit") {
       const band = bands(width);
       kept.watch = new ResizeObserver(() => {
-        const w = typeof view.width === "number" ? Math.min(view.width, contentWidth(root)) : contentWidth(root);
-        if (bands(w) !== band && root.__weft === kept) render(view, root, opts);
+        const now = contentWidth(root);
+        const w = typeof view.width === "number" ? Math.min(view.width, now) : available(now);
+        if ((bands(w) !== band || inset(now) !== inset(outer)) && root.__weft === kept) render(view, root, opts);
       });
       kept.watch.observe(root);
     }

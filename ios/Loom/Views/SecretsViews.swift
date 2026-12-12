@@ -546,8 +546,11 @@ struct SecretUseRow: View {
 
     var body: some View {
         HStack(spacing: Tokens.Space.m) {
-            ThreadView(mood: .idle, color: agent.map { P.thread($0.color) } ?? P.ink3)
-                .frame(width: 22, height: 10)
+            if let agent {
+                AgentThread(agent: agent, width: 24)
+            } else {
+                Image(systemName: "person.2").foregroundStyle(P.ink3).frame(width: 24)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(use.agent.isEmpty ? "Every agent" : agent?.name ?? use.agentName)
                     .font(Fonts.body).foregroundStyle(P.ink).lineLimit(1)

@@ -559,7 +559,7 @@ impl Loom {
             })
     }
 
-    /// The smiley between + and the mic, which opens the picker and shuts it again. A
+    /// The smiley before the mic, which opens the picker and shuts it again. A
     /// right-click has Hide emoji button.
     pub(super) fn emoji_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
@@ -579,7 +579,7 @@ impl Loom {
             .soft_hover(transparent_black(), p.hover, None)
             .when(open, |d| d.bg(p.hover))
             .when(!open, |d| d.tooltip(tip("Emoji")))
-            .child(Icon::new(Ico::FaceSlightlySmiling).small())
+            .child(folio::Mark::Smile.draw(20.))
             .on_click(cx.listener(|this, _, window, cx| {
                 if this.emoji_ui.picker.is_some() {
                     this.shut_emoji_picker(window, cx);
@@ -811,7 +811,10 @@ impl Loom {
                         .when(on, |d| d.bg(p.hover))
                         .soft_hover(transparent_black(), p.hover, None)
                         .tooltip(tip_text(g.name.clone()))
-                        .child(Icon::new(group_icon(&g.id)).small())
+                        .child(match group_icon(&g.id) {
+                            Ico::FaceSlightlySmiling => folio::Mark::Smile.draw(17.),
+                            icon => Icon::new(icon).small(),
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(p) = &this.emoji_ui.picker {
                                 p.scroll.scroll_to_item(at, ScrollStrategy::Top);
@@ -1149,14 +1152,6 @@ impl Loom {
                         ),
                     )
                     .into_any_element(),
-                    self.pref_switch(
-                        "pref-emoji-button",
-                        "Show the emoji button in the composer",
-                        "",
-                        self.prefs.emoji_button,
-                        |p, v| p.emoji_button = v,
-                        cx,
-                    ),
                 ],
             ),
         ]
@@ -1389,7 +1384,7 @@ fn grid_line(p: Palette, line: &Line, i: usize, this: WeakEntity<Loom>) -> AnyEl
                         .on_click(move |_, _, cx| {
                             let _ = open.update(cx, |loom, cx| {
                                 loom.close_emoji_picker(cx);
-                                loom.open(Screen::Appearance, cx);
+                                loom.open(Screen::Emoji, cx);
                             });
                         }),
                 );
@@ -1544,6 +1539,7 @@ mod tests {
         PICKER_H, TILE,
     };
     use crate::emoji::{Group, Item};
+    use crate::tokens::layout::TITLEBAR;
 
     #[test]
     fn the_picker_opens_on_the_side_of_the_composer_with_more_room() {
@@ -1557,7 +1553,7 @@ mod tests {
         // And in a short window, as tall as fits under the title bar.
         assert_eq!(
             picker_place(Some((410.0, 460.0)), 472.0),
-            (Side::Above, 410.0 - 48.0 - 16.0)
+            (Side::Above, 410.0 - TITLEBAR - 16.0)
         );
         // A new chat's composer in the middle of the window, as it is at the default
         // height: below it, with four lines of its grid.
@@ -1602,16 +1598,16 @@ mod tests {
         // A shorter window, the same.
         let (lift, place) = lifted(294.0, 344.0, 600.0);
         assert_eq!((lift, place), (164.0, (Side::Below, PICKER_H)));
-        assert!(294.0 - lift > 48.0 + 12.0);
+        assert!(294.0 - lift > TITLEBAR + 12.0);
         // The window's least height: up to 12 px under the title bar, and the picker
         // takes what's below it and its grid scrolls.
         let (lift, place) = lifted(234.0, 284.0, 480.0);
-        assert_eq!(234.0 - lift, 48.0 + 12.0);
+        assert_eq!(234.0 - lift, TITLEBAR + 12.0);
         assert_eq!(place, (Side::Below, 480.0 - (284.0 - lift) - 20.0));
         assert!(place.1 < PICKER_H);
         // A tall composer there, the same.
         let (lift, place) = lifted(150.0, 330.0, 480.0);
-        assert_eq!(150.0 - lift, 48.0 + 12.0);
+        assert_eq!(150.0 - lift, TITLEBAR + 12.0);
         assert_eq!(place, (Side::Below, 480.0 - (330.0 - lift) - 20.0));
         // Already up against the title bar: it stays.
         assert_eq!(picker_lift(55.0, 300.0, 400.0), 0.0);
@@ -1624,11 +1620,11 @@ mod tests {
         assert_eq!(picker_fade(120.0, 0.0, 0.0), 1.0);
         // A piece that stays under the title bar all the way up shows all the way.
         assert_eq!(picker_fade(200.0, 100.0, 100.0), 1.0);
-        assert_eq!(picker_fade(200.0, 152.0, 152.0), 1.0);
+        assert_eq!(picker_fade(TITLEBAR + 152.0, 152.0, 152.0), 1.0);
         // One that would pass under it fades as it rises, gone as it reaches it, and
         // stays gone the rest of the way.
-        assert_eq!(picker_fade(120.0, 36.0, 174.0), 0.5);
-        assert_eq!(picker_fade(120.0, 72.0, 174.0), 0.0);
+        assert_eq!(picker_fade(TITLEBAR + 72.0, 36.0, 174.0), 0.5);
+        assert_eq!(picker_fade(TITLEBAR + 72.0, 72.0, 174.0), 0.0);
         assert_eq!(picker_fade(120.0, 174.0, 174.0), 0.0);
     }
 

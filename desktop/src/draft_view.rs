@@ -1,7 +1,6 @@
 //! A draft card in an agent's reply (docs/agents-that-do-things.md, "Drafts"), as `model/draft_card.rs` works
-//! it out. Open, the whole of what goes out: a head with the service's mark, "Draft
-//! email" and the thread a reply goes in; From, To, Cc and Subject as rows, a label
-//! beside each value; the body; then a foot with "The message it answers", folded, and
+//! it out. Open, the subject by the service's mark, recipients and expandable mail
+//! details, the body, then a foot with "The message it answers", folded, and
 //! Reject, Edit and Send, with Send later under the arrow. Edit makes the rows and the
 //! body editable in place. Once it's sent, one line: the mark, the subject and where it
 //! went, "Sent 14:02 ✓", and Undo with its seconds left while it can be taken back. One
@@ -31,7 +30,215 @@ fn inputs_of(key: &str) -> Option<DraftInputs> {
 
 /// The label column's width, as the design has it.
 const LABEL_W: f32 = 64.0;
-const MARK: f32 = 14.0;
+const MARK: f32 = 17.0;
+
+#[derive(Default, Clone, Copy, PartialEq)]
+pub(super) enum Layout {
+    #[default]
+    Inline,
+    CanSplit,
+    Split,
+}
+
+#[derive(Default)]
+pub(super) struct Desk {
+    // Row and block indices point into the same snapshot used to draw chat.
+    cards: Vec<(usize, usize, String)>,
+    active: Option<usize>,
+    available: bool,
+}
+
+impl Desk {
+    pub(super) fn collect(&mut self, messages: &[Option<&Message>]) {
+        self.cards.clear();
+        for (row, message) in messages.iter().enumerate() {
+            let Some(m) = message else { continue };
+            for (block, b) in m.blocks.iter().enumerate() {
+                let Some(card) = &b.card else { continue };
+                if let model::CardBody::Draft(d) = &card.body {
+                    if matches!(d.shown(model::now_ms()), Shown::Open) {
+                        self.cards
+                            .push((row, block, draft_card::key(&m.id, &card.id)));
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn update(&mut self, panel: Option<&ChatPanel>, available: bool) {
+        self.available = available && !self.cards.is_empty();
+        self.active = match panel {
+            Some(ChatPanel::Draft(key)) if self.available => {
+                self.cards.iter().position(|(_, _, k)| k == key)
+            }
+            _ => None,
+        };
+    }
+
+    pub(super) fn shown(&self) -> bool {
+        self.active.is_some()
+    }
+
+    pub(super) fn layout(&self) -> Layout {
+        if self.shown() {
+            Layout::Split
+        } else if self.available {
+            Layout::CanSplit
+        } else {
+            Layout::Inline
+        }
+    }
+}
+
+impl Loom {
+    pub(super) fn desk_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (icon, name) = if self.desk_focus {
+            (Ico::Minimize2, "Split")
+        } else {
+            (Ico::Maximize2, "Focus")
+        };
+        div()
+            .id("desk-focus")
+            .role(Role::Button)
+            .aria_label(name)
+            .size(px(32.))
+            .rounded(px(10.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .soft_hover(transparent_black(), self.p.hover, None)
+            .tooltip(tip(name))
+            .child(Icon::new(icon).small())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.desk_focus = !this.desk_focus;
+                cx.notify();
+            }))
+    }
+
+    pub(super) fn draft_desk(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let p = self.p;
+        let deck = &self.desk;
+        let at = deck.active?;
+        let (row, block, key) = &deck.cards[at];
+        let Row::Message(m) = self.rows.get(*row)?.as_ref() else {
+            return None;
+        };
+        let card = m.blocks.get(*block)?.card.as_ref()?;
+        let model::CardBody::Draft(d) = &card.body else {
+            return None;
+        };
+        let w = window.viewport_size().width.as_f32();
+        let width = if self.desk_focus {
+            w
+        } else {
+            side_width(true, w, self.bar_width(w), self.side_w)
+        };
+        let step = |id: &'static str, icon, label, i: usize, cx: &Context<Self>| {
+            let selected = deck.cards[i].2.clone();
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(label)
+                .tooltip(tip(label))
+                .p(px(7.))
+                .rounded_full()
+                .child(Icon::new(icon).small())
+                .when(at == i, |b| b.opacity(0.35))
+                .when(at != i, |b| {
+                    b.cursor_pointer()
+                        .soft_hover(transparent_black(), p.hover, None)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.keep_panel(Some(ChatPanel::Draft(selected.clone())));
+                            cx.notify();
+                        }))
+                })
+        };
+        Some(
+            div()
+                .w(px(width))
+                .flex_none()
+                .h_full()
+                .flex()
+                .flex_col()
+                .relative()
+                .rounded(px(27.))
+                .bg(motion::mix(p.bg, self.accent(), 0.065))
+                .when(!self.desk_focus, |v| v.child(self.side_edge(width, cx)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .h(px(58.))
+                        .px(px(18.))
+                        .child(mark(p, d, card.badge.as_ref()))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .child(card.title.clone()),
+                        )
+                        .child(self.desk_toggle(cx))
+                        .child(self.close_button("desk-inline").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.keep_panel(None);
+                                this.desk_focus = false;
+                                cx.notify();
+                            },
+                        ))),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("desk-body-{key}")))
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px(px(20.))
+                        .pb(px(16.))
+                        .child(div().w_full().flex().justify_center().child(
+                            div().w_full().max_w(px(720.)).child(open(
+                                p,
+                                card,
+                                d,
+                                key,
+                                self.prefs.text_scale(),
+                                cx.entity().downgrade(),
+                                None,
+                            )),
+                        )),
+                )
+                .when(deck.cards.len() > 1, |v| {
+                    v.child(
+                        div()
+                            .flex()
+                            .justify_center()
+                            .items_center()
+                            .gap(px(6.))
+                            .pb(px(12.))
+                            .text_size(px(13.))
+                            .text_color(p.ink_2)
+                            .child(step(
+                                "earlier",
+                                Ico::ChevronLeft,
+                                "Previous draft",
+                                at.saturating_sub(1),
+                                cx,
+                            ))
+                            .child(format!("{} / {}", at + 1, deck.cards.len()))
+                            .child(step(
+                                "later",
+                                Ico::ChevronRight,
+                                "Next draft",
+                                (at + 1).min(deck.cards.len() - 1),
+                                cx,
+                            )),
+                    )
+                }),
+        )
+    }
+}
 
 /// The service's name as the From row says it after the account: "(Gmail)".
 fn service_name(service: &str) -> &str {
@@ -93,6 +300,7 @@ pub(super) fn card(
     card: &model::Card,
     key: &str,
     scale: f32,
+    layout: Layout,
     this: WeakEntity<Loom>,
 ) -> Div {
     let model::CardBody::Draft(d) = &card.body else {
@@ -100,7 +308,42 @@ pub(super) fn card(
     };
     let wrap = |inner: Div| div().w_full().max_w(px(CARD_MOST)).child(inner);
     match d.shown(model::now_ms()) {
-        Shown::Open => wrap(open(p, card, d, key, scale, this)),
+        Shown::Open if layout != Layout::Inline => {
+            let target = draft_card::key(&d.message, &card.id);
+            let link = ghost(
+                p,
+                format!("split-{key}"),
+                if layout == Layout::Split {
+                    &card.title
+                } else {
+                    "Split"
+                },
+            )
+            .gap(px(8.))
+            .child(Icon::new(Ico::PanelRight).small())
+            .on_click({
+                let this = this.clone();
+                move |_, _, cx| {
+                    let _ = this.update(cx, |loom, cx| {
+                        loom.keep_panel(Some(ChatPanel::Draft(target.clone())));
+                        cx.notify();
+                    });
+                }
+            });
+            if layout == Layout::Split {
+                let (subject, _) = d.line();
+                div().flex().child(
+                    link.bg(p.raised)
+                        .shadow_sm()
+                        .when(!subject.is_empty(), |b| {
+                            b.child(div().min_w_0().truncate().child(subject))
+                        }),
+                )
+            } else {
+                wrap(open(p, card, d, key, scale, this, Some(link)))
+            }
+        }
+        Shown::Open => wrap(open(p, card, d, key, scale, this, None)),
         Shown::Going { what, to, at, left } => {
             let undo = answer_button(
                 p,
@@ -275,7 +518,26 @@ struct Parts<'a> {
 
 impl Parts<'_> {
     fn text(&self) -> Pixels {
-        px(size::SMALL * self.scale)
+        px(14. * self.scale)
+    }
+
+    fn subject(&self) -> Option<&str> {
+        self.d
+            .rows
+            .iter()
+            .find(|r| r.key == "subject" && !r.value.is_empty())
+            .map(|r| r.value.as_str())
+    }
+
+    // Never tuck away a choice of sender, other recipients or extra tool arguments.
+    fn compact(&self) -> bool {
+        self.d.kind == "email"
+            && !self.editing
+            && !self.d.envelope_open
+            && !self.d.picks_account()
+            && self.d.state != "failed"
+            && self.subject().is_some()
+            && self.d.rows.iter().any(|r| r.key == "to")
     }
 
     /// A click that turns `what` on or off.
@@ -312,6 +574,7 @@ fn open(
     key: &str,
     scale: f32,
     this: WeakEntity<Loom>,
+    split: Option<Stateful<Div>>,
 ) -> Div {
     let inputs = if d.editing || d.rejecting {
         inputs_of(&draft_card::key(&d.message, &card.id))
@@ -333,12 +596,13 @@ fn open(
         .w_full()
         .flex()
         .flex_col()
-        .rounded(px(radius::BUBBLE))
-        .border_1()
-        .border_color(p.line)
-        .bg(p.bg)
-        .overflow_hidden()
-        .child(open_head(&parts))
+        .rounded(px(22.))
+        .bg(motion::mix(p.bg, p.ink, if p.dark { 0.065 } else { 0.035 }))
+        .px(px(16.))
+        .pt(px(14.))
+        .pb(px(12.))
+        .gap(px(10.))
+        .child(open_head(&parts, split))
         .child(open_rows(&parts))
         .child(open_body(&parts))
         .children(open_answers(&parts))
@@ -348,28 +612,35 @@ fn open(
         .children(open_error(&parts))
 }
 
-/// The head: the mark, what it is, and the thread a reply goes in.
+/// The subject takes the heading until the person opens the full envelope.
 #[inline(never)]
-fn open_head(x: &Parts) -> AnyElement {
+fn open_head(x: &Parts, split: Option<Stateful<Div>>) -> AnyElement {
     let (p, d) = (x.p, x.d);
+    let subject = x.subject().filter(|_| x.compact());
     div()
         .flex()
         .items_center()
         .gap(px(space::S))
-        .px(px(14.0))
-        .py(px(10.0))
-        .border_b_1()
-        .border_color(p.line)
         .child(mark(p, d, x.card.badge.as_ref()))
         .child(
             div()
-                .flex_none()
-                .text_size(x.text())
-                .font_weight(FontWeight::MEDIUM)
+                .min_w_0()
+                .truncate()
+                .text_size(px(15. * x.scale))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.ink)
-                .child(x.card.title.clone()),
+                .child(subject.unwrap_or(&x.card.title).to_string()),
         )
-        .when(!d.thread.is_empty(), |h| {
+        .when(subject.is_some(), |h| {
+            h.child(
+                div()
+                    .flex_none()
+                    .text_size(px(13.))
+                    .text_color(p.ink_2)
+                    .child("Draft"),
+            )
+        })
+        .when(subject.is_none() && !d.thread.is_empty(), |h| {
             h.child(
                 div()
                     .min_w_0()
@@ -379,15 +650,50 @@ fn open_head(x: &Parts) -> AnyElement {
                     .child(format!("· replying in “{}”", d.thread)),
             )
         })
+        .child(div().flex_1())
+        .children(split)
         .into_any_element()
 }
 
 /// The rows, a label beside each value; while it's edited, a box for each Edit changes.
 #[inline(never)]
 fn open_rows(x: &Parts) -> AnyElement {
-    let mut rows = div().flex().flex_col().px(px(14.0)).py(px(6.0));
+    let mut rows = div().flex().flex_col().gap(px(3.));
+    let compact = x.compact();
     for r in x.d.rows_shown() {
-        rows = rows.child(open_row(x, &r));
+        if compact && matches!(r.key.as_str(), "from" | "subject") {
+            continue;
+        }
+        let row = open_row(x, &r);
+        if r.key == "to" && (compact || x.d.envelope_open) && !x.editing {
+            rows = rows.child(
+                div()
+                    .id(SharedString::from(format!("draft-envelope-{}", x.key)))
+                    .role(Role::Button)
+                    .aria_label(if compact {
+                        "Show mail details"
+                    } else {
+                        "Hide mail details"
+                    })
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_color(x.p.ink_2)
+                    .child(div().flex_1().min_w_0().child(row))
+                    .child(
+                        Icon::new(if compact {
+                            Ico::ChevronDown
+                        } else {
+                            Ico::ChevronUp
+                        })
+                        .xsmall(),
+                    )
+                    .on_click(x.toggle(Toggle::Envelope, compact)),
+            );
+        } else {
+            rows = rows.child(row);
+        }
     }
     rows.into_any_element()
 }
@@ -421,7 +727,7 @@ fn open_row(x: &Parts, r: &draft_card::DraftRow) -> AnyElement {
                 .child(
                     div()
                         .min_w_0()
-                        .truncate()
+                        .whitespace_normal()
                         .text_color(p.ink)
                         .child(r.value.clone()),
                 )
@@ -438,11 +744,15 @@ fn open_row(x: &Parts, r: &draft_card::DraftRow) -> AnyElement {
         .flex()
         .when(!picks, |r| r.items_center())
         .when(picks, |r| r.items_start().py(px(3.0)))
-        .min_h(px(30.0))
+        .min_h(px(if x.editing { 30. } else { 22. }))
         .text_size(x.text())
         .child(
             div()
-                .w(px(LABEL_W))
+                .w(px(if x.compact() && r.key == "to" {
+                    26.
+                } else {
+                    LABEL_W
+                }))
                 .flex_none()
                 .when(picks, |l| l.pt(px(3.0)))
                 .truncate()
@@ -463,11 +773,11 @@ fn open_body(x: &Parts) -> AnyElement {
         .flatten();
     div()
         .px(px(14.0))
-        .py(px(10.0))
-        .border_t_1()
-        .border_color(p.line)
-        .text_size(x.text())
-        .line_height(relative(1.6))
+        .py(px(12.0))
+        .rounded(px(14.))
+        .bg(p.bg)
+        .text_size(px(size::REPLY * x.scale))
+        .line_height(relative(1.48))
         .text_color(p.ink)
         .child(match body_box {
             Some(b) => div().w_full().child(Textarea::new(&b)).into_any_element(),
@@ -505,12 +815,10 @@ fn open_foot(x: &Parts) -> AnyElement {
     let (p, d, key) = (x.p, x.d, x.key);
     let foot = div()
         .flex()
+        .flex_wrap()
         .items_center()
-        .gap(px(space::S))
-        .px(px(14.0))
-        .py(px(10.0))
-        .border_t_1()
-        .border_color(p.line);
+        .justify_end()
+        .gap(px(5.));
     if d.rejecting {
         let note = x.inputs.as_ref().and_then(|i| i.note.clone());
         return foot
@@ -537,12 +845,16 @@ fn open_foot(x: &Parts) -> AnyElement {
             format!("draft-send-{key}"),
             if d.sending { "Sending…" } else { "Send" },
             true,
-        ),
+        )
+        .rounded_r(px(0.))
+        .pr(px(4.)),
         "send",
         None,
     );
-    let arrow = card_button(p, format!("draft-later-{key}"), "▾", false)
-        .px(px(space::S + 1.0))
+    let arrow = card_button(p, format!("draft-later-{key}"), "", true)
+        .px(px(7.))
+        .rounded_l(px(0.))
+        .child(Icon::new(Ico::ChevronDown).xsmall())
         .aria_label("Send later")
         .on_click(x.toggle(Toggle::Later, !d.later_open));
     let foot = foot.child(div().flex_1().min_w_0().children(open_folded(x)));
@@ -557,7 +869,10 @@ fn open_foot(x: &Parts) -> AnyElement {
                 .on_click(x.toggle(Toggle::Reject, true)),
         )
         .child(
-            card_button(p, format!("draft-edit-{key}"), "Edit", false)
+            ghost(p, format!("draft-edit-{key}"), "Edit")
+                .bg(p.bg)
+                .text_color(p.ink)
+                .shadow_sm()
                 .on_click(x.toggle(Toggle::Edit, true)),
         )
     };
@@ -575,10 +890,11 @@ fn open_foot(x: &Parts) -> AnyElement {
         );
         return foot.child(again).into_any_element();
     }
-    foot.child(send).child(arrow).into_any_element()
+    foot.child(div().flex().flex_none().child(send).child(arrow))
+        .into_any_element()
 }
 
-/// "› The message it answers", which unfolds it.
+/// The original message, folded behind the ellipsis.
 #[inline(never)]
 fn open_folded(x: &Parts) -> Option<AnyElement> {
     let (p, d) = (x.p, x.d);
@@ -587,16 +903,23 @@ fn open_folded(x: &Parts) -> Option<AnyElement> {
             .id(SharedString::from(format!("draft-answers-{}", x.key)))
             .role(Role::Button)
             .aria_label("The message it answers")
-            .min_w_0()
-            .truncate()
-            .text_size(px(size::CAPTION))
-            .text_color(p.ink_3)
+            .tooltip(tip("The message it answers"))
+            .size(px(28.))
+            .rounded(px(9.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(p.ink_2)
             .cursor_pointer()
-            .soft_ink(p.ink_3, p.ink)
-            .child(format!(
-                "{} The message it answers",
-                if d.answers_open { "⌄" } else { "›" }
-            ))
+            .soft_hover(transparent_black(), p.hover, None)
+            .child(
+                Icon::new(if d.answers_open {
+                    Ico::ChevronUp
+                } else {
+                    Ico::Ellipsis
+                })
+                .small(),
+            )
             .on_click(x.toggle(Toggle::Answers, !d.answers_open))
             .into_any_element()
     })
@@ -973,5 +1296,38 @@ impl Loom {
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChatPanel, Desk, Prefs};
+
+    #[test]
+    fn only_the_requested_open_draft_can_restore_a_split() {
+        let mut desk = Desk {
+            cards: vec![(0, 0, "first".into()), (1, 0, "newer".into())],
+            ..Desk::default()
+        };
+        desk.update(None, true);
+        assert!(!desk.shown());
+        let mut prefs = Prefs::default();
+        prefs
+            .panels
+            .insert("one".into(), ChatPanel::Draft("first".into()));
+        let mut loaded = Prefs::from_json(&prefs.to_json());
+        desk.update(loaded.panels.get("two"), true);
+        assert!(!desk.shown());
+        desk.update(loaded.panels.get("one"), false);
+        assert!(!desk.shown());
+        desk.update(loaded.panels.get("one"), true);
+        assert_eq!(desk.active, Some(0));
+        desk.cards.remove(0);
+        desk.update(loaded.panels.get("one"), true);
+        assert!(!desk.shown());
+        loaded.panels.remove("one");
+        desk.cards.push((2, 0, "first".into()));
+        desk.update(Prefs::from_json(&loaded.to_json()).panels.get("one"), true);
+        assert!(!desk.shown());
     }
 }

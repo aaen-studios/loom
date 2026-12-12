@@ -13,6 +13,7 @@ mod eyedropper;
 mod inline_page;
 #[cfg(test)]
 mod key_select_tests;
+mod loops;
 #[cfg(target_os = "macos")]
 mod mac;
 mod meter;
@@ -392,6 +393,7 @@ gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
         Paperclip,
+        PanelLeft,
         FileText,
         Settings,
         ArrowLeft,

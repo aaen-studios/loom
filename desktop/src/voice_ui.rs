@@ -887,7 +887,7 @@ impl Loom {
     /// Hold to talk, it records while it's held. Lit while it hears.
     pub(super) fn composer_mic(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
-        let on = self.mic.is_some();
+        let on = self.mic.is_some() || self.dictation_pause.is_some();
         let hold = self.prefs.hold_to_talk;
         let name = if on { "Stop dictating" } else { "Dictate" };
         div()
@@ -913,7 +913,7 @@ impl Loom {
                     .soft_hover(transparent_black(), p.hover, None)
             })
             .tooltip(tip_text(self.mic_tip(hold)))
-            .child(Icon::new(Ico::Mic).small())
+            .child(Icon::new(Ico::Mic).size(px(20.)))
             .when(hold, |d| {
                 d.on_mouse_down(
                     MouseButton::Left,
@@ -933,9 +933,132 @@ impl Loom {
             })
     }
 
+    pub(super) fn recording(&self) -> bool {
+        self.mic.is_some()
+            || self.dictation_pause.is_some()
+            || (cfg!(feature = "perf")
+                && self
+                    .model
+                    .voice
+                    .dictating
+                    .as_ref()
+                    .is_some_and(|d| d.state == "listening")
+                && std::env::var_os("LOOM_DICTATE").is_some())
+    }
+
+    pub(super) fn recording_strip(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let seconds = self.dictation_start.elapsed().as_secs();
+        let paused = self.dictation_pause.is_some();
+        let elapsed = self.dictation_pause.map_or(seconds, |at| {
+            at.duration_since(self.dictation_start).as_secs()
+        });
+        let me = cx.entity_id();
+        let spool = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let t = if paused || cx.reduce_motion() {
+                    0.
+                } else {
+                    thread::now()
+                };
+                if !paused {
+                    window.on_next_frame(move |_, cx| cx.notify(me));
+                }
+                let at = |x: f32, y: f32| point(bounds.left() + px(x), bounds.top() + px(y));
+                let mut path = crate::loops::pen(1.7);
+                for y in [3., 17.] {
+                    path.move_to(at(3., y));
+                    path.line_to(at(17., y));
+                }
+                for x in [5., 15.] {
+                    path.move_to(at(x, 3.));
+                    path.line_to(at(x, 17.));
+                }
+                for y in [7., 10., 13.] {
+                    path.move_to(at(5., y));
+                    path.line_to(at(15., y - 2.));
+                }
+                path.move_to(at(15., 12.));
+                path.curve_to(at(24., 10. + (t * 7.).sin() * 3.), at(20., 15.));
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, p.ink);
+                }
+            },
+        )
+        .w(px(26.))
+        .h(px(20.));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(space::S))
+            .flex_wrap()
+            .border_t_1()
+            .border_color(p.line)
+            .pt(px(space::S))
+            .text_size(px(size::SMALL))
+            .text_color(p.ink_2)
+            .child(spool)
+            .child(format!("{}:{:02}", elapsed / 60, elapsed % 60))
+            .child(div().flex_1())
+            .child(
+                self.small_button("dictate-discard", "Discard", false)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let text = this.composer.read(cx).value();
+                        if let Some(range) = this.model.voice.transcript_range(&text) {
+                            this.composer.update(cx, |c, cx| {
+                                c.set_selected_range(range, cx);
+                                c.replace(String::new(), window, cx);
+                            });
+                        }
+                        this.mic = None;
+                        this.dictation_pause = None;
+                        this.heard.clear();
+                        if let Some(frame) = this.model.voice.sent() {
+                            this.send(frame);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when(!self.prefs.hold_to_talk, |d| {
+                d.child(
+                    self.small_button(
+                        "dictate-pause",
+                        if paused { "Resume" } else { "Pause" },
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(at) = this.dictation_pause {
+                            match this.start_mic(cx) {
+                                Ok(mic) => {
+                                    this.dictation_start += at.elapsed();
+                                    this.dictation_pause = None;
+                                    this.mic = Some(mic);
+                                }
+                                Err(why) => {
+                                    this.model.notices.push(why);
+                                    this.take_notice(cx);
+                                }
+                            }
+                        } else if let Some(mic) = this.mic.take() {
+                            for f in mic.stop() {
+                                this.send(f);
+                            }
+                            this.dictation_pause = Some(Instant::now());
+                        }
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    self.small_button("dictate-keep", "Keep text", true)
+                        .on_click(cx.listener(|this, _, _, cx| this.stop_dictation(cx))),
+                )
+            })
+    }
+
     /// The mic, or the shortcut, pressed without Hold to talk.
     pub(super) fn toggle_dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mic.is_some() {
+        if self.mic.is_some() || self.dictation_pause.is_some() {
             self.stop_dictation(cx);
         } else {
             self.start_dictation(window, cx);
@@ -945,7 +1068,7 @@ impl Loom {
     /// Starts loom's dictation at the composer's caret: the mic records, and the core
     /// hears it with the engine in use. With none, Settings › Voice opens instead.
     pub(super) fn start_dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mic.is_some() {
+        if self.mic.is_some() || self.dictation_pause.is_some() {
             return;
         }
         let v = &self.model.voice;
@@ -960,6 +1083,7 @@ impl Loom {
                 let at = self.composer.read(cx).cursor();
                 let f = self.model.voice.listen(at);
                 self.send(f);
+                self.dictation_start = Instant::now();
                 self.mic = Some(mic);
                 self.composer.update(cx, |c, cx| c.focus(window, cx));
             }
@@ -974,11 +1098,12 @@ impl Loom {
     /// Stops the mic: the last of what it heard goes to the core, which writes the last
     /// words.
     pub(super) fn stop_dictation(&mut self, cx: &mut Context<Self>) {
-        let Some(mic) = self.mic.take() else {
+        if let Some(mic) = self.mic.take() {
+            for f in mic.stop() {
+                self.send(f);
+            }
+        } else if self.dictation_pause.take().is_none() {
             return;
-        };
-        for f in mic.stop() {
-            self.send(f);
         }
         self.send(serde_json::json!({"t": "voice.stop"}));
         if let Some(d) = &mut self.model.voice.dictating {
@@ -992,6 +1117,15 @@ impl Loom {
     /// What the mic heard since, to the core; and the mic let go once the core says
     /// dictation ended, such as when it failed.
     pub(super) fn pump_mic(&mut self) {
+        if self
+            .model
+            .voice
+            .dictating
+            .as_ref()
+            .is_none_or(|d| d.state != "listening")
+        {
+            self.dictation_pause = None;
+        }
         let Some(mic) = &self.mic else {
             return;
         };
@@ -1070,6 +1204,7 @@ impl Loom {
             return;
         }
         if n == 1 {
+            self.dictation_start = Instant::now();
             self.composer
                 .update(cx, |c, cx| c.set_value("", window, cx));
             self.heard.clear();

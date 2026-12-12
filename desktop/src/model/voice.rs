@@ -220,7 +220,7 @@ pub enum Menu {
 pub struct Dictating {
     pub state: String,
     pub at: usize,
-    pub len: usize,
+    inserted: String,
     pub started: bool,
 }
 
@@ -487,7 +487,7 @@ impl Voice {
         self.dictating = Some(Dictating {
             state: "listening".into(),
             at,
-            len: 0,
+            inserted: String::new(),
             started: true,
         });
         self.words = None;
@@ -495,7 +495,14 @@ impl Voice {
         json!({"t": "voice.listen"})
     }
 
-    /// The message sent while dictating (LOO-448): the dictation is dropped, so the
+    /// Discard only the unchanged transcript, including spaces inserted at the caret.
+    pub fn transcript_range(&self, text: &str) -> Option<Range<usize>> {
+        let d = self.dictating.as_ref()?;
+        let range = d.at..d.at + d.inserted.len();
+        (!range.is_empty() && text.get(range.clone())? == d.inserted).then_some(range)
+    }
+
+    /// The message sent or cancelled while dictating (LOO-448): the dictation is dropped, so the
     /// words still to come don't write it back into the emptied composer, and the core
     /// is told to drop it too. None when there's no dictation.
     pub fn sent(&mut self) -> Option<Value> {
@@ -513,9 +520,9 @@ impl Voice {
     pub fn composer_words(&mut self, text: &str) -> Option<(Range<usize>, String)> {
         let words = self.words.take()?;
         let d = self.dictating.as_mut()?;
-        let (range, put) = splice(text, d.at, d.len, &words);
+        let (range, put) = splice(text, d.at, d.inserted.len(), &words);
         d.at = range.start;
-        d.len = put.len();
+        d.inserted.clone_from(&put);
         let over = d.state == "done" || d.state == "failed";
         let words = words.trim();
         let kept = self.kept.trim();
@@ -943,6 +950,19 @@ mod tests {
             Some((5..13, " how are you".into()))
         );
         assert!(v.dictating.is_none());
+    }
+
+    #[test]
+    fn discard_keeps_the_draft_and_does_not_cut_through_an_edit() {
+        let mut v = Voice::default();
+        v.listen(5);
+        v.take(&json!({"t":"core.dictation","state":"listening","text":"how are"}));
+        let mut draft = String::from("Hello there");
+        let (range, put) = v.composer_words(&draft).unwrap();
+        draft.replace_range(range, &put);
+        assert!(v.transcript_range("Hello new words").is_none());
+        draft.replace_range(v.transcript_range(&draft).unwrap(), "");
+        assert_eq!(draft, "Hello there");
     }
 
     #[test]

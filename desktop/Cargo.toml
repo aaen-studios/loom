@@ -21,12 +21,14 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 # gpui-component, so this one pin keeps them all in step. Pinned exactly:
 # GPUI is pre-1.0, so take each new version on purpose, at the latest.
 gpui-kit = "=0.10.0"
+lyon = "1.0.19"
 png = "0.18.1"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 # Every JPEG the app shows: Chrome on Linux writes them as a scan per color, which
 # image's JPEG decoder, zune-jpeg 0.5.15, and so GPUI's, draws as green stripes.
 jpeg-decoder = { version = "0.3.2", default-features = false }
 raw-window-handle = "0.6"
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
 xcap = "0.9.10"
 async-channel = "2.5.0"

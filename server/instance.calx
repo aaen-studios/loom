@@ -438,6 +438,8 @@ impl Connect {
 // key, so it isn't read again by itself.
 // A brain signing in, or being checked (server/logins.calx).
 struct Signing {
+    preview: Waiter?
+    program: String
     to: Sender<logins.In>
     user: String    // the owner who started it, told how it goes
     dir: String    // the folder it signs in to, picked once it's in, or ""
@@ -870,6 +872,7 @@ struct Proc {
     ready: bool
     images: bool    // whether the program takes images in a prompt
     program: String    // the ACP agent it runs, by loom's name for it
+    preset_model: bool    // a session starts on an override, not the provider default
     resume: bool    // whether it offers session/resume
     load: bool    // whether it offers session/load
     closes: bool    // whether it offers session/close, which a routine run's session gets once it ends
@@ -2703,7 +2706,7 @@ const STEPS_TOLD: str = "[loom: While you work, your person sees each step you t
 // session: a view is its answer to anything richer than a sentence or two,
 // asked for or not (LOO-654). WEFT_TOLD_REV is kept with the session, so one
 // told an older note is told this one.
-const WEFT_TOLD: str = "[loom: Your person's apps draw views natively in the chat, so a view (show_view) is how you answer anything richer than a sentence or two, whether or not they asked for one: numbers and how they changed, options to weigh, status or progress, a plan or what's due, a list to tick off, a choice or the details you need from them (buttons or a form, not questions in your words), a small tool, and a live view for what keeps changing, such as a build. Views move, play sound, keep their fields and can be saved as your person's apps, so a game, a toy or a tool they'll come back to is a view too. When you need details before you can help (a date, a place, a preference), ask with a form view, not questions in your words; a checklist is a view of checkboxes, not a list in your words. A template makes one quick: Stats, Compare, Timeline, Steps, Calendar, FormCard, Kanban, Receipt, Report or Dashboard (weft_guide gives their props). One view per idea. Beside it, two or three short sentences at most, saying only what the view doesn't: your pick, a caveat, what to do next. Every figure, row and step goes in the view, never in your words too. Words alone are right for small talk, thanks, a quick yes or no, a fact in a sentence or a small change you made. Never answer with a markdown table or list, a file or a page where a view would do; html_render is only for what a view can't draw. show_view is one of loom's tools: if your tools are listed by name only, load it first.]"
+const WEFT_TOLD: str = "[loom: Your person's apps draw views natively in the chat, so a view (show_view) is how you answer anything richer than a sentence or two, whether or not they asked for one: numbers and how they changed, options to weigh, status or progress, a plan or what's due, a list to tick off, a choice or the details you need from them (buttons or a form, not questions in your words), a small tool, and a live view for what keeps changing, such as a build. Views move, play sound, keep their fields and can be saved as your person's apps, so a game, a toy or a tool they'll come back to is a view too. When you need details before you can help (a date, a place, a preference), ask with a form view, not questions in your words. Prefer a grouped FormCard, with FormGroup sections for longer forms. Put related picks together and prefill known answers. Compose its parts with your own controls as needed (weft_guide FormCard). A checklist is a view of checkboxes, not a list in your words. A template makes one quick: Stats, Compare, Timeline, Steps, Calendar, FormCard, Kanban, Receipt, Report or Dashboard (weft_guide gives their props). One view per idea. Beside it, two or three short sentences at most, saying only what the view doesn't: your pick, a caveat, what to do next. Every figure, row and step goes in the view, never in your words too. Words alone are right for small talk, thanks, a quick yes or no, a fact in a sentence or a small change you made. Never answer with a markdown table or list, a file or a page where a view would do; html_render is only for what a view can't draw. show_view is one of loom's tools: if your tools are listed by name only, load it first.]"
 const WEFT_TOLD_REV: str = "2"
 const EMOJI_TOLD: str = "In the chat, write an emoji as itself or by its name between colons, as :sob: or :thumbsup:, and it shows as the emoji."
 const TASK_RETRIED: str = "[loom: Your person asked you to try this task again. What happened the last time is above.]"
@@ -2856,7 +2859,7 @@ pub fn shape_arg(args: Json, old: Json) -> (String?, Json, String) {
         if at(old, "drawing") == Json.Null { return (none, Json.Null, String("The agent has no drawing yet: send one as drawing.")) }
         return (some(s), Json.Null, String())
     }
-    return (none, Json.Null, "shape is one of {shape.NAMES.join(", ")}, drawn, or \"\" for the plain thread, not {s}.")
+    return (none, Json.Null, "shape is one of {shape.LOOPS.join(", ")}, {shape.NAMES.join(", ")}, drawn, or \"\" for automatic, not {s}.")
 }
 
 // An agent with the shape and drawing shape_arg gave.
@@ -5577,7 +5580,7 @@ impl Instance {
 
     // --- Signing a brain in (server/logins.calx) ---
 
-    // Which kind of program `a` is for its logins: "claude", "codex" or "".
+    // Which kind of program `a` is for its logins.
     fn login_kind(i: Instance, a: AcpAgent) -> str {
         _ = i
         return logins.kind_of(a.name.copy(), a.command.copy(), a.args.copy(), a.source.copy())
@@ -5616,7 +5619,8 @@ impl Instance {
         let kind = i.login_kind(a.copy())
         if kind.len() == 0 { return List<logins.Profile>() }
         let (ours, _) = i.own_logins(a.name.copy())
-        return logins.find(kind, logins.home_dir(), logins.from_env(kind), ours)
+        let root = if kind == "devin" { str_at(a.env.copy(), "XDG_DATA_HOME") ?? logins.from_env(kind) } else { logins.from_env(kind) }
+        return logins.find(kind, logins.home_dir(), root, ours)
     }
 
     // How program `a` is signed in, as acp.list gives it to the owner: `kind`, its
@@ -5627,7 +5631,7 @@ impl Instance {
     fn login_of(i: Instance, a: AcpAgent) -> Json ! Error {
         let kind = i.login_kind(a.copy())
         let key_name = logins.key_variable(kind)
-        let has_key = key_name.len() > 0 and at(a.env.copy(), key_name) != Json.Null
+        let has_key = key_name.len() > 0 and (at(a.env.copy(), key_name) != Json.Null or (kind == "devin" and (variable(String(key_name)) ?? String()).len() > 0))
         var login = if logins.providers_of(kind).len() > 0 {
             // A program of many providers, each with a key of its own (LOO-717).
             logins.providers_now(kind, a.env.copy())
@@ -5660,9 +5664,7 @@ impl Instance {
         let chosen = try i.store.meta("login:{a.name}") ?? String()
         let p = logins.pick(i.profiles_of(a.copy()), chosen) else return Obj.new().done()
         if p.default { return Obj.new().done() }
-        var o = Obj.new()
-        o.m.insert(String(name), Json.Str(p.dir.copy()))
-        return o.done()
+        return logins.profile_env(kind, p.dir.copy())
     }
 
     // Tells the owner `user` how program `name` is signed in now.
@@ -5691,14 +5693,12 @@ impl Instance {
             dir = if another { fresh } else { logins.sign_in_dir(i.profiles_of(a.copy()), fresh) }
             if dir.len() > 0 {
                 try fs.make_dir_all(dir.copy())
-                var o = Obj.new()
-                o.m.insert(String(logins.variable_of(kind)), Json.Str(dir.copy()))
-                env = merge(env, o.done())
+                env = merge(env, logins.profile_env(kind, dir.copy()))
             }
         }
-        let job = logins.Job { program: name.copy(), command: a.command.copy(), args: a.args.copy(), env: env, method: method.copy(), check_only: check_only }
+        let job = logins.Job { program: name.copy(), model: String(), command: a.command.copy(), args: a.args.copy(), env: env, method: method.copy(), check_only: check_only }
         let to = logins.start(job, i.login_said.sender(), i.waker)
-        i.signing.insert(name.copy(), Signing { to: to, user: user.copy(), dir: dir, url: String(), checking: check_only, check_only: check_only, error: String() })
+        i.signing.insert(name.copy(), Signing { preview: none, program: name.copy(), to: to, user: user.copy(), dir: dir, url: String(), checking: check_only, check_only: check_only, error: String() })
         try i.login_changed(user, name)
     }
 
@@ -5706,6 +5706,19 @@ impl Instance {
     fn login_said_one(i: mut Instance, s: logins.Said) ! Error {
         let name = s.program.copy()
         var sign = i.signing.remove(name.copy()) else return
+        if sign.preview != none and not s.done { i.signing.insert(name, sign); return }
+        if let w = sign.preview {
+            if s.error.len() > 0 {
+                i.answer_cmd(w, Answer.Refused(String("unavailable"), String("Could not load models. Check the brain's sign-in.")))
+            } else {
+                let options = acp.offered(s.options.copy())
+                // Never promote an effort preview to the program's defaults.
+                let key = if s.model.len() == 0 { "brain_options/{sign.user}/{sign.program}" } else { "brain_model/{sign.user}/{sign.program}/{s.model}" }
+                try i.store.set_meta(key, "{options}")
+                i.answer_cmd(w, Answer.Value(Obj.new().j("options", options).done()))
+            }
+            return
+        }
         sign.url = s.url.copy()
         sign.checking = s.checking or (sign.check_only and not s.done)
         let user = sign.user.copy()
@@ -5995,6 +6008,11 @@ impl Instance {
         if process.which(String("gemini")) != none and try i.store.acp_agent(String("gemini")) == none {
             try i.store.set_acp_agent(String("gemini"), String("gemini"), [String("--experimental-acp")])
         }
+        if let exe = process.which(String("devin")) {
+            if try i.store.acp_agent(String("devin")) == none {
+                try i.store.set_acp_agent(String("devin"), exe, [String("acp")])
+            }
+        }
     }
 
     // The version a found program runs: the registry's, once the instance has read it.
@@ -6114,6 +6132,7 @@ impl Instance {
 
     fn run(i: mut Instance, until: own Receiver<bool>?) ! Error {
         var stop = until
+        var installed_stamp = try i.store.brain_stamp()
         i.look_for_computers()
         i.chat_start_all()
         loop {
@@ -6480,6 +6499,16 @@ impl Instance {
             while let back = i.counts_back.next() { i.counts_came(back) }
             i.counts_tick()
             i.update_tick()
+            if now() >= i.next_program_check and not i.restart {
+                if let ok(stamp) = i.store.brain_stamp() {
+                    if stamp != installed_stamp {
+                        installed_stamp = stamp
+                        for (_, session) in i.sessions {
+                            if session.live { _ = i.server.send_text(session.socket, String(#"{"t":"acp.changed"}"#)) }
+                        }
+                    }
+                }
+            }
             i.program_tick()
             // Background mode: long lead turns move to workers, and workers' notes go
             // to their leads (docs/agents.md, "Background mode").
@@ -14866,7 +14895,7 @@ impl Instance {
         let programs = try i.store.acp_agents()
         if programs.len() == 0 { return none }
         let p = provider.to_lower_root()
-        let families: List<(str, str)> = [("claude", "claude"), ("anthropic", "claude"), ("codex", "codex"), ("openai", "codex"), ("gpt", "codex"), ("gemini", "gemini"), ("google", "gemini"), ("opencode", "opencode")]
+        let families: List<(str, str)> = [("devin", "devin"), ("cognition", "devin"), ("claude", "claude"), ("anthropic", "claude"), ("codex", "codex"), ("openai", "codex"), ("gpt", "codex"), ("gemini", "gemini"), ("google", "gemini"), ("opencode", "opencode")]
         for (word, family) in families {
             if not p.contains(word) { continue }
             for a in programs {
@@ -30915,6 +30944,22 @@ impl Instance {
         // On the login the person picked, or the only one there is, which its
         // settings can still name themselves (server/logins.calx).
         if not boxed and not confined { settings = merge(try i.login_env(acp_agent.copy()), settings) }
+        var preset_model = false
+        if i.login_kind(acp_agent.copy()) == "devin" {
+            // Never put the owner's key on the general confinement allowlist.
+            if confined and not i.sandboxed(user.copy()) and at(settings.copy(), "WINDSURF_API_KEY") == Json.Null {
+                if let key_value = variable(String("WINDSURF_API_KEY")) {
+                    settings = merge(settings, Obj.new().s("WINDSURF_API_KEY", key_value).done())
+                }
+            }
+            if not boxed and at(settings.copy(), "DEVIN_MODEL") == Json.Null {
+                let for_program = if str_at(agent.copy(), "acp_agent") == some(program.copy()) { agent.copy() } else { Obj.new().s("acp_agent", program.copy()).done() }
+                if let model = str_at(defaults.config_of(for_program, try i.store.defaults(user.copy())), "model") {
+                    settings = merge(settings, Obj.new().s("DEVIN_MODEL", model).done())
+                    preset_model = true
+                }
+            }
+        }
         // Loom's own `calx` on its PATH, where this computer has none (docs/agents-that-do-things.md,
         // "Calx for agents"); in a sandbox, loom's image has one.
         if not boxed and not confined {
@@ -31009,7 +31054,7 @@ impl Instance {
         try i.put_files(place.copy(), [folder.copy()], writes)
         if let names = skill_names { i.drop_old_skills(place.copy(), folder.copy(), names.copy()) }
         let to = try acp.start(key.copy(), command, args, settings, folder, jail, ender, i.lines_to.copy(), i.waker, i.stopped_to.copy())
-        var p = Proc { agent: id.copy(), user: user.copy(), to: to, ready: false, images: false, program: program.copy(), resume: false, load: false, closes: false, mcp_http: false, boxed: boxed, proxy: proxy, shared: shared, next_id: 1, pending: Map<i64, Pending>(), sessions: Map<String, String>(), configs: Map<String, Json>(), waiting: List<String>(), warm_next: List<String>(), warming: List<String>(), held: List<String>(), key: key.copy(), stopped: false, used: now(), compacts: false, turned: Map<String, i64>(), routes: List<String>(), compactions: Map<String, String>(), lowered: Map<String, String>(), meant: Map<String, String>(), fell: Map<String, String>(), quiet: List<String>() }
+        var p = Proc { agent: id.copy(), user: user.copy(), to: to, ready: false, images: false, program: program.copy(), preset_model: preset_model, resume: false, load: false, closes: false, mcp_http: false, boxed: boxed, proxy: proxy, shared: shared, next_id: 1, pending: Map<i64, Pending>(), sessions: Map<String, String>(), configs: Map<String, Json>(), waiting: List<String>(), warm_next: List<String>(), warming: List<String>(), held: List<String>(), key: key.copy(), stopped: false, used: now(), compacts: false, turned: Map<String, i64>(), routes: List<String>(), compactions: Map<String, String>(), lowered: Map<String, String>(), meant: Map<String, String>(), fell: Map<String, String>(), quiet: List<String>() }
         p.pending.insert(1, Pending.Init)
         p.to.send(Out.Send(acp.request(1, "initialize", acp.initialize_params())))
         i.procs.insert(key, p)
@@ -31972,7 +32017,7 @@ impl Instance {
                         let config = at(result, "configOptions")
                         if let Json.Array(_) = config {
                             p.configs.insert(sid, config.copy())
-                            if picked.len() == 0 and try i.runs_own(p.user.copy(), p.agent.copy(), p.program.copy()) { try i.learn_options(p.user.copy(), p.agent.copy(), p.program.copy(), config) }
+                            if picked.len() == 0 and not p.preset_model { try i.learn_options(p.user.copy(), p.agent.copy(), p.program.copy(), config) }
                         }
                     }
                 }
@@ -32159,9 +32204,7 @@ impl Instance {
         p.sessions.insert(conversation, sid.copy())
         if let Json.Array(_) = config {
             p.configs.insert(sid.copy(), config.copy())
-            // What a new session starts on is what the agent offers: its own
-            // program's, not a backup's or another a chat moved to.
-            if new and try i.runs_own(user.copy(), p.agent.copy(), p.program.copy()) { try i.learn_options(user, p.agent.copy(), p.program.copy(), config) }
+            if new and not p.preset_model { try i.learn_options(user, p.agent.copy(), p.program.copy(), config) }
         }
         i.configure(mut p, run, sid)
     }
@@ -32172,6 +32215,9 @@ impl Instance {
     // them the same before they've started a session on it.
     fn learn_options(i: Instance, user: String, id: String, program: String, config: Json) ! Error {
         let options = acp.offered(config)
+        // A moved chat can be the only session on this program. Share only
+        // with agents that actually use it, not the agent the chat left.
+        try i.store.set_meta("brain_options/{user}/{program}", "{options}")
         // Only the agents whose options differ are read: with nothing new, as
         // at nearly every session, none (LOO-230).
         for a in try i.store.agents_to_tell(user.copy(), program, "{options}") {
@@ -32194,6 +32240,7 @@ impl Instance {
     // What `program` offers, as another of the person's agents on it learned
     // it, or null when none has.
     fn program_options(i: Instance, user: String, program: String) -> Json ! Error {
+        if let saved = try i.store.meta("brain_options/{user}/{program}") { return try parse(saved) }
         for a in try i.store.agents(user) {
             if str_at(a.copy(), "acp_agent") != some(program.copy()) { continue }
             let options = at(a, "options")
@@ -32202,6 +32249,26 @@ impl Instance {
             }
         }
         return Json.Null
+    }
+
+    fn options_for_pick(i: Instance, user: String, program: String, config: Json) -> Json ! Error {
+        if let model = str_at(config, "model") {
+            if let saved = try i.store.meta("brain_model/{user}/{program}/{model}") { return try parse(saved) }
+        }
+        return try i.program_options(user, program)
+    }
+
+    fn chat_settings(i: Instance, user: String, chat: String, program: String, inherited: Json) -> Json ! Error {
+        let picks = try i.store.chat_picks(user.copy(), chat, program.copy())
+        if let Json.Object(entries) = picks.copy() {
+            for (_, value) in entries {
+                if value != Json.Null { continue }
+                let resolved = merge(inherited.copy(), acp.chat_config(picks.copy(), Json.Null, Json.Null))
+                let base = try i.options_for_pick(user, program, resolved)
+                return acp.chat_config(picks, inherited, base)
+            }
+        }
+        return picks
     }
 
     // At start: each agent without its program's options takes them from
@@ -32241,6 +32308,13 @@ impl Instance {
                 }
             },
             _ => Json.Null,
+        }
+        if let r = i.runs.find(run.copy()) {
+            if not i.quiet_turns.contains(run.copy()) {
+                if let ok(picks) = i.chat_settings(p.user.copy(), r.conversation.copy(), p.program.copy(), wanted.copy()) {
+                    wanted = merge(wanted, picks)
+                }
+            }
         }
         // A routine's own run takes the model and effort the routine picked, over
         // its agent's (docs/routines.md, "Routines"), and what its gate chose for this run
@@ -32345,12 +32419,6 @@ impl Instance {
         if try i.store.acp_agent(program.copy()) == none { return some(Answer.Refused(String("not_found"), "There's no ACP agent {program}.")) }
         if not try i.may_use(user, program.copy()) { return some(Answer.Refused(String("not_allowed"), not_given(program))) }
         return none
-    }
-
-    // Whether `program` is the agent's own, rather than a backup's or one a chat moved to.
-    fn runs_own(i: Instance, user: String, agent: String, program: String) -> bool ! Error {
-        let a = try i.store.agent(user, agent) else return false
-        return str_at(a, "acp_agent") == some(program.copy())
     }
 
     // Whose run it is, or "" for one that isn't running.
@@ -33137,7 +33205,9 @@ impl Instance {
         let run = run_id.copy()
         let title = acp.tool_title(tool_call.copy())
         // The person's rules on what it touches come first: deny, then ask, then allow.
-        var touched = rules.of_tool_call(tool_call.copy(), kind.copy(), i.agent_folder(user.copy(), agent))
+        let wrapper = acp.wrapped_mcp(tool_call.copy())
+        let examined = if let (_, _, inner) = wrapper.copy() { merge(tool_call.copy(), Obj.new().j("rawInput", inner).done()) } else { tool_call.copy() }
+        var touched = rules.of_tool_call(examined, kind.copy(), i.agent_folder(user.copy(), agent))
         let mcp = acp.mcp_call(tool_call.copy())
         if touched.tool == none {
             if let (s, t, _) = mcp.copy() { touched.tool = some("{s}.{t}") }
@@ -33181,7 +33251,8 @@ impl Instance {
                 }
             }
         }
-        if v.then == "allow" or (v.then != "ask" and acp.allows_tool_call(mode, kind.copy(), tool_read)) {
+        let delegated = if let (server, tool, _) = wrapper { kind == "other" and acp.handled_by_loom(server, tool) } else { false }
+        if v.then == "allow" or (v.then != "ask" and (delegated or acp.allows_tool_call(mode, kind.copy(), tool_read))) {
             let option = acp.pick_option(options, true, false) ?? String("allow_once")
             p.to.send(Out.Send(acp.respond(rpc, Obj.new().j("outcome", Obj.new().s("outcome", String("selected")).s("optionId", option).done()).done())))
             if v.then == "allow" {
@@ -37373,10 +37444,100 @@ impl Instance {
     }
     // --- Commands ---
 
+    // Lists the active brain first. A chat inherits from its agent only on
+    // the same program. A moved chat never borrows another program's picks.
+    fn picker(i: Instance, user: String, args: Json) -> Answer ! Error {
+        let id = str_at(args.copy(), "agent") ?? String()
+        let agent = try i.store.agent(user.copy(), id.copy()) else return Answer.Refused(String("not_found"), String("Agent not found."))
+        let primary = str_at(agent.copy(), "acp_agent") ?? String()
+        let chat = str_at(args.copy(), "conversation") ?? String()
+        let editor = bool_at(args, "editor") ?? false
+        let current_only = bool_at(args, "current_only") ?? false
+        if chat.len() > 0 {
+            let record = try i.store.conversation(user.copy(), chat.copy()) ?? Json.Null
+            if str_at(record, "agent") != some(id.copy()) { return Answer.Refused(String("not_found"), String("Chat not found.")) }
+        }
+        let on = try i.store.conversation_program(user.copy(), chat.copy()) ?? primary.copy()
+        let current = if editor { primary.copy() } else { on.copy() }
+        let kept = try i.store.defaults(user.copy())
+        let picks = acp.chat_config(try i.store.chat_picks(user.copy(), chat.copy(), on.copy()), Json.Null, Json.Null)
+        let installed = try i.store.acp_agents()
+        var programs = List<Json>()
+        for first in [true, false] {
+            if current_only and not first { break }
+            for a in installed {
+                let name = a.name.copy()
+                if (name == current) != first or not try i.may_use(user.copy(), name.copy()) { continue }
+                let title = registry_title(i.registry.copy(), name.copy()) ?? brains.title(name.copy())
+                let base = if not editor and name == primary { agent.copy() } else { Obj.new().s("acp_agent", name.copy()).done() }
+                let config = if name != current { Json.Null } else if editor { at(agent.copy(), "config") } else { picks.copy() }
+                var options = try i.program_options(user.copy(), name.copy())
+                let inherited = defaults.config_of(base, kept.copy())
+                let label = acp.default_label(options.copy(), inherited.copy())
+                let model = str_at(config.copy(), "model") ?? str_at(inherited.copy(), "model") ?? String()
+                if let cached = try i.store.meta("brain_model/{user}/{name}/{model}") {
+                    options = acp.with_defaults(try parse(cached), options)
+                } else if not editor {
+                    if let p = i.procs.find(proc_key(id.copy(), name.copy())) {
+                        if let sid = p.sessions.find(chat.copy()) {
+                            if let live = p.configs.find(sid.copy()) {
+                                options = acp.with_defaults(acp.offered(live.copy()), options)
+                            }
+                        }
+                    }
+                }
+                programs.push(Obj.new().s("name", name).s("title", title).s("default_label", label).j("options", options).j("defaults", inherited).j("config", config).done())
+            }
+        }
+        return Answer.Value(Obj.new().s("current", current).s("chat", on).b("preview", not i.sandboxed(user)).j("programs", Json.Array(programs)).done())
+    }
+
+    // Read dependent choices without sending a prompt or touching the live session.
+    fn preview_models(i: mut Instance, w: own Waiter, user: String, args: Json) ! Error {
+        let program = str_at(args.copy(), "program") ?? String()
+        if i.sandboxed(user.copy()) or not try i.may_use(user.copy(), program.copy()) {
+            i.answer_cmd(w, Answer.Refused(String("not_allowed"), String("No preview for this account.")))
+            return
+        }
+        let a = try i.store.acp_agent(program.copy()) else {
+            i.answer_cmd(w, Answer.Refused(String("not_found"), String("Brain not found.")))
+            return
+        }
+        let model = str_at(args, "model") ?? String()
+        let env = merge(try i.login_env(a.copy()), acp.program_env(try i.settings_filled(a.env.copy())))
+        let socket = w.socket else return
+        let key = "preview/{socket.id()}/"
+        var earlier = List<String>()
+        for (k, job) in i.signing {
+            if k.starts_with(key.copy()) and job.preview != none { earlier.push(k.copy()) }
+        }
+        for k in earlier {
+            if let old = i.signing.remove(k.copy()) {
+                var cancel = old.to.copy()
+                cancel.send(logins.In.Stop)
+                if let previous = old.preview { i.answer_cmd(previous, Answer.Refused(String("canceled"), String("Preview replaced."))) }
+            }
+        }
+        i.next_job += 1
+        let tag = "{key}{i.next_job}"
+        let job = logins.Job { program: tag.copy(), model: model, command: a.command.copy(), args: a.args.copy(), env: env, method: String(), check_only: true }
+        let to = logins.start(job, i.login_said.sender(), i.waker)
+        i.signing.insert(tag, Signing { preview: some(w), program: program.copy(), to: to, user: user.copy(), dir: String(), url: String(), checking: true, check_only: true, error: String() })
+    }
+
     fn cmd(i: mut Instance, s: ServerSocket, user: String, device: String, f: Json) ! Error {
         let id = str_at(f.copy(), "id") ?? String()
         let name = str_at(f.copy(), "name") ?? String()
         let args = at(f, "args")
+        if name == "acp.picker" {
+            let listed = try i.picker(user, args)
+            i.answer_cmd(Waiter { socket: some(s), id: id }, listed)
+            return
+        }
+        if name == "acp.models" {
+            try i.preview_models(Waiter { socket: some(s), id: id }, user, args)
+            return
+        }
         if name == "status.since" {
             try i.status_since(Waiter { socket: some(s), id: id }, user, str_at(args.copy(), "conversation") ?? String(), args)
             return
@@ -38537,11 +38698,32 @@ impl Instance {
             if in_room and not rooms.ids_in(at(room, "members")).contains(agent_id.copy()) { return Answer.Refused(String("bad_request"), String("Each agent in a group chat answers on its own program: name the member to move, as agent.")) }
             let agent = try i.store.agent(user.copy(), agent_id.copy()) else return Answer.Refused(String("not_found"), String("The conversation's agent was deleted."))
             let seat = program_seat(id.copy(), agent_id.copy(), in_room)
-            let now_on = try i.store.conversation_program(user.copy(), seat.copy()) ?? (str_at(agent, "acp_agent") ?? String())
-            if program == now_on { return Answer.Value(Obj.new().j("conversation", c).done()) }
+            let primary = str_at(agent.copy(), "acp_agent") ?? String()
+            let now_on = try i.store.conversation_program(user.copy(), seat.copy()) ?? primary.copy()
+            let config = at(args.copy(), "config")
+            if program == now_on and config == Json.Null { return Answer.Value(Obj.new().j("conversation", c).done()) }
             if i.answering(user.copy(), id.copy()) != none { return Answer.Refused(String("busy"), String("The agent is answering in it. Move it once the turn is over, or stop the turn first.")) }
-            try i.store.set_conversation_program(user.copy(), seat, program.copy(), now_on.copy())
-            i.log(user.copy(), agent_id.copy(), "session", "Moved a chat from {brains.title(now_on)} to {brains.title(program.copy())}", device)
+            if config != Json.Null {
+                if in_room { return Answer.Refused(String("bad_request"), String("Pick a model in a direct chat.")) }
+                let Json.Object(changes) = config.copy() else return Answer.Refused(String("bad_request"), String("Expected model choices."))
+                let base = if primary == program { agent.copy() } else { Obj.new().s("acp_agent", program.copy()).done() }
+                let inherited = defaults.config_of(base, try i.store.defaults(user.copy()))
+                let offered = try i.options_for_pick(user.copy(), program.copy(), merge(inherited, config.copy()))
+                for (key, v) in changes {
+                    let value = v.as_str() else return Answer.Refused(String("bad_request"), String("Expected a choice."))
+                    if not config_allowed(offered.copy(), key.copy(), value.copy()) {
+                        return Answer.Refused(String("bad_request"), String("This choice is not available."))
+                    }
+                }
+                try i.store.pick_chat(user.copy(), id.copy(), program.copy(), config)
+            }
+            if program != now_on {
+                try i.store.set_conversation_program(user.copy(), seat, program.copy(), now_on.copy())
+                i.log(user.copy(), agent_id.copy(), "session", "Moved a chat from {brains.title(now_on)} to {brains.title(program.copy())}", device)
+            }
+            if not in_room and try i.store.model_now(user.copy(), id.copy()) != none {
+                try i.model_own(user.copy(), id.copy(), "picked", brains.title(program.copy()))
+            }
             if in_room {
                 // Its card that it's on its backup there says where it is now.
                 try i.member_moved(user.copy(), id.copy(), agent_id.copy(), "moved", program.copy())
@@ -38936,6 +39118,8 @@ impl Instance {
                 if switched and not try i.may_use(user.copy(), program.copy()) { return Answer.Refused(String("not_allowed"), not_given(program)) }
             }
             if switched {
+                let next_program = str_at(args.copy(), "acp_agent") ?? String()
+                if try i.store.acp_agent(next_program.copy()) == none { return Answer.Refused(String("not_found"), String("Brain not found.")) }
                 _ = o.m.remove(String("options"))
                 _ = o.m.remove(String("config"))
                 // The new program's, as the person's other agents on it learned it.
@@ -38952,7 +39136,10 @@ impl Instance {
                 if let Json.Object(c) = at(old.copy(), "config") {
                     if not switched { config = c.copy() }
                 }
-                let offered = if switched { Json.Null } else { at(old.copy(), "options") }
+                let program = str_at(args.copy(), "acp_agent") ?? str_at(old.copy(), "acp_agent") ?? String()
+                let base = if switched { Obj.new().s("acp_agent", program.copy()).done() } else { old.copy() }
+                let inherited = defaults.config_of(base, try i.store.defaults(user.copy()))
+                let offered = try i.options_for_pick(user.copy(), program, merge(inherited, at(args.copy(), "config")))
                 for (k, v) in changes {
                     if v == Json.Null {
                         _ = config.remove(k.copy())
@@ -38991,6 +39178,29 @@ impl Instance {
                 if at(args.copy(), "config") != Json.Null and was != pick {
                     let value = if pick.len() > 0 { pick } else { fallbacks.start_value(at(agent.copy(), "options")) }
                     picked = some(fallbacks.name_in(at(agent.copy(), "options"), value, String()))
+                }
+            }
+            // The editor distinguishes an agent default from a move. Keep the
+            // open chat on its old program unless the person included it.
+            if let include = bool_at(args.copy(), "move_chat") {
+                let chat = str_at(args.copy(), "conversation") ?? String()
+                if chat.len() > 0 and (switched or include) {
+                    let record = try i.store.conversation(user.copy(), chat.copy()) ?? Json.Null
+                    if str_at(record.copy(), "agent") != some(id.copy()) or at(record, "room") != Json.Null { return Answer.Refused(String("not_found"), String("Chat not found.")) }
+                    let was = str_at(old.copy(), "acp_agent") ?? String()
+                    let before = try i.store.conversation_program(user.copy(), chat.copy()) ?? was.copy()
+                    let after = if include { str_at(agent.copy(), "acp_agent") ?? String() } else { before.copy() }
+                    if include {
+                        if i.answering(user.copy(), chat.copy()) != none { return Answer.Refused(String("busy"), String("Wait for the reply before moving this chat.")) }
+                        try i.store.pick_chat(user.copy(), chat.copy(), after.copy(), Obj.new().done())
+                    } else if was == before {
+                        let current = acp.chat_config(try i.store.chat_picks(user.copy(), chat.copy(), before.copy()), Json.Null, Json.Null)
+                        try i.store.pick_chat(user.copy(), chat.copy(), before.copy(), merge(at(old.copy(), "config"), current))
+                    }
+                    if before != after or try i.store.conversation_program(user.copy(), chat.copy()) == none {
+                        try i.store.set_conversation_program(user.copy(), chat.copy(), after.copy(), if before != after { before } else { String() })
+                    }
+                    try i.event(user.copy(), "conversation.updated", Obj.new().j("conversation", Obj.new().s("id", chat).s("program", after).done()).done())
                 }
             }
             let answer = try i.agent_updated(user.copy(), device, old, agent, instructions)

@@ -254,7 +254,7 @@ struct Composer: View {
                     plusSearch = false
                     plusOpen = true
                 } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: "paperclip")
                         .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(P.ink2)
                         .frame(width: Tokens.Control.iconComposer, height: Tokens.Control.iconComposer)
@@ -350,10 +350,7 @@ struct Composer: View {
                         case .send:
                             Image(systemName: "arrow.up").transition(swap)
                         case .live:
-                            ThreadGlyph()
-                                .stroke(P.buttonInk, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-                                .frame(width: 17, height: 17)
-                                .transition(swap)
+                            Image(systemName: "waveform").transition(swap)
                         }
                     }
                     .font(.system(size: 15, weight: .semibold))
@@ -369,11 +366,14 @@ struct Composer: View {
                 .padding(.bottom, 1)
             }
         }
-        .padding(.leading, Tokens.Space.xs)
-        .padding(.trailing, Tokens.Space.xs + 2)
-        .padding(.vertical, Tokens.Space.xs + 2)
-        .background(P.raised, in: RoundedRectangle(cornerRadius: Tokens.Radius.composer, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.composer, style: .continuous).strokeBorder(P.line, lineWidth: 1))
+        .padding(.leading, Tokens.Space.m)
+        .padding([.trailing, .vertical], Tokens.Space.s)
+        .background {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(P.cardFill)
+                .strokeBorder(P.line, lineWidth: 1)
+                .shadow(color: .black.opacity(0.1), radius: 5, y: 2)
+        }
         .padding(.horizontal, Tokens.Space.m)
         .padding(.top, Tokens.Space.xs)
         .padding(.bottom, Tokens.Space.s)
@@ -1211,7 +1211,7 @@ extension PieceTextView: UITextPasteDelegate {
 /// colours and threads, the attached files and their tiny pictures, and the links'
 /// pages.
 struct PieceArt {
-    var agents: [String: (color: String, outline: [CGPoint]?)] = [:]
+    var agents: [String: Agent] = [:]
     var files: [String: (name: String, path: String, picture: Bool)] = [:]
     var previews: [String: (title: String, icon: String?)] = [:]
     var together: Set<String> = []
@@ -1228,7 +1228,7 @@ struct PieceArt {
         emojiPaths = model.emoji.paths
         cards = model.acta.previews
         self.dark = dark
-        for a in model.agents { agents[a.id] = (a.color, a.outline) }
+        for a in model.agents { agents[a.id] = a }
         for a in model.attachments + model.dropped {
             files[PieceKind.attach + a.id] = (a.name, model.picturePath(a), isPicture(a.name))
         }
@@ -1262,7 +1262,7 @@ struct PieceArt {
             let name = String(p.text.drop { $0 == "@" })
             if let agent = agents[id] {
                 color = UIColor(P.mention(agent.color))
-                icon = MentionGlyph.thread(agent.outline).withTintColor(color, renderingMode: .alwaysOriginal)
+                icon = MentionGlyph.agent(agent).withTintColor(color, renderingMode: .alwaysOriginal)
                 underline = false
                 medium = true
                 words = name
@@ -1705,7 +1705,7 @@ private struct MentionPicker: View {
         HStack(spacing: Tokens.Space.s) {
             switch pick {
             case .agent(let a, let about):
-                Image(uiImage: MentionGlyph.thread(a.outline))
+                Image(uiImage: MentionGlyph.agent(a))
                     .renderingMode(.template)
                     .foregroundStyle(P.mention(a.color))
                     .frame(width: 18)

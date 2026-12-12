@@ -6,9 +6,9 @@ The agent reads a page as its outline and clicks, types, scrolls and goes back o
 
 ## Watching it
 
-While an agent browses, its page shows as a small window at the chat's bottom right, live. Click it to open the browser in the panel beside the chat, bigger. Its × puts it back in the small window. The full screen button beside the × opens it over the whole window, and the same button or Esc puts it back.
+While an agent browses, its page shows as a small window at the chat's bottom right. Click it to open the browser beside the chat. **Focus** hides the chat. **Split** or Esc brings it back. Close the panel to return to the small window. Revisiting a chat doesn't start a closed browser.
 
-**Browser**, over the chat, shows or hides it while the browser is open. Loom sends the page's picture only while someone watches.
+Click the agent's name above the chat and choose **Open browser** or **Hide browser**. You can also right-click the agent in the sidebar. Loom sends the page's picture only while someone watches.
 
 ## Taking over
 
@@ -39,7 +39,7 @@ When you stop, the agent gets a task, beside its chat, to write the steps up as 
 
 Four minutes after your last message gets its answer, the chat has paused, and the agent looks back over it for what's worth remembering. You don't see it working. A message from you stops it. A skill the agent said failed partway is fixed in the same look back.
 
-The agent keeps its notes on its own, its own and those for all your agents, whatever its mode. A line under its reply says so, such as "Remembered 2 things". Open it to see each one, with who it's for, and **Forget** to take it back; a note for all your agents is forgotten by all of them.
+The agent keeps its notes on its own, its own and those for all your agents, whatever its mode. On desktop, open **⋯** under the reply and choose **Show memories** to see each one, with who it's for, and **Forget** to take it back; a note for all your agents is forgotten by all of them.
 
 A fix follows the agent's [permission mode](permissions.md#permission-modes):
 

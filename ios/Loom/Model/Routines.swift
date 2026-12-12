@@ -376,13 +376,14 @@ struct ConfigOption: Equatable, Sendable {
         name = o["name"].text
         category = o["category"].text
         start = o["value"].text
-        values = o["options"].array.map { ConfigValue(value: $0["value"].text, name: $0["name"].text) }
+        values = o["options"].array.map { ConfigValue(value: $0["value"].text, name: $0["name"].text, detail: $0["description"].text) }
     }
 }
 
 struct ConfigValue: Equatable, Sendable, Hashable {
     var value: String
     var name: String
+    var detail = ""
 }
 
 /// An object's string values, by key: an agent's `config`, or the defaults' picks for one

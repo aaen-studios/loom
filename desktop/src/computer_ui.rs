@@ -37,9 +37,8 @@ pub(super) struct ComputerView {
     /// As video (LOO-805): its decoder, and the access units waiting for it.
     video: crate::screen_video::ScreenVideo,
     units: Vec<Vec<u8>>,
-    /// Where the screen is drawn, and how tall the panel is, as last drawn.
+    /// Where the screen is drawn.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    panel_h: Rc<Cell<f32>>,
     /// A button held on the screen.
     press: Option<Press>,
     /// The pointer's newest place to send, and whether a send waits on its timer.
@@ -107,6 +106,7 @@ impl Loom {
 
     /// Opens `agent`'s computer beside the chat, which wakes it.
     pub(super) fn open_computer(&mut self, agent: String, cx: &mut Context<Self>) {
+        self.keep_panel(Some(ChatPanel::Computer));
         if self.side.is_some() {
             self.close_side(cx);
         }
@@ -117,6 +117,14 @@ impl Loom {
             self.send(f);
         }
         cx.notify();
+    }
+
+    /// Close the workspace, not just its front tab. Live previews still follow activity.
+    pub(super) fn close_remote(&mut self, cx: &mut Context<Self>) {
+        self.keep_panel(None);
+        self.browser_docked = false;
+        self.browser_big = false;
+        self.close_computer(cx);
     }
 
     /// Closes the computer's panel: it goes back to its small window while the agent
@@ -430,9 +438,7 @@ impl Loom {
         cx.notify();
     }
 
-    /// The screen, `w` × `h` at its own shape, as it changes: in the person's control
-    /// with a ring in the agent's colour and Give back at its top; watched, with Take
-    /// control at its bottom under the pointer, and all the while the agent asks.
+    /// The screen keeps its aspect ratio and input coordinates in both layouts.
     fn computer_screen(
         &mut self,
         agent: &model::Agent,
@@ -442,15 +448,11 @@ impl Loom {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let p = self.p;
-        // The pills over the screen are dark in either theme, as over a desktop.
-        let d = Palette::new(true);
         let tint = thread::color(&agent.color, p.dark);
         let c = self.model.computer(&agent.id);
         self.drop_screens(window);
         self.screen_shown(w, window);
         let person = c.person;
-        let asked = !c.asked.is_empty();
-        let shown = self.cv.image.is_some();
         let screen = match self.cv.image.clone() {
             Some((_, image)) => img(ImageSource::Render(image))
                 .size_full()
@@ -473,83 +475,6 @@ impl Loom {
                 })
                 .into_any_element(),
         };
-        let pill = || {
-            div()
-                .h(px(control::CHIP))
-                .px(px(space::M))
-                .flex()
-                .items_center()
-                .gap(px(space::S))
-                .rounded_full()
-                .bg(d.raised_2)
-                .border_1()
-                .border_color(d.line_strong)
-                .text_color(d.ink)
-                .text_size(px(size::SMALL))
-                .font_weight(FontWeight::MEDIUM)
-                .shadow_md()
-        };
-        let take = (c.running() && !person && shown).then(|| {
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(px(space::M))
-                .flex()
-                .justify_center()
-                .when(!asked, |d| {
-                    d.opacity(0.0)
-                        .group_hover("computer-screen", |s| s.opacity(1.0))
-                })
-                .child(
-                    pill()
-                        .id("computer-take")
-                        .cursor_pointer()
-                        .child(Icon::new(Ico::Mouse).small())
-                        .child("Take control")
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.hand_computer(true, window, cx);
-                            }),
-                        ),
-                )
-        });
-        let give = person.then(|| {
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top(px(space::M))
-                .flex()
-                .justify_center()
-                .child(
-                    pill()
-                        .pr(px(space::XS))
-                        .child("You have control")
-                        .child(div().w(px(1.0)).h(px(14.0)).bg(d.line_strong))
-                        .child(
-                            div()
-                                .id("computer-give")
-                                .px(px(space::S))
-                                .h(px(control::CHIP - 8.0))
-                                .flex()
-                                .items_center()
-                                .rounded_full()
-                                .cursor_pointer()
-                                .soft_hover(transparent_black(), d.hover, None)
-                                .child("Give back")
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.hand_computer(false, window, cx);
-                                    }),
-                                ),
-                        ),
-                )
-        });
         let bounds = self.cv.bounds.clone();
         div()
             .id("computer-screen")
@@ -574,8 +499,6 @@ impl Loom {
                     .left_0()
                     .size_full(),
             )
-            .children(take)
-            .children(give)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
@@ -706,28 +629,122 @@ impl Loom {
             }))
     }
 
+    /// One workspace in Split and Focus. Resizing changes only the room for the
+    /// stream, never the watch or who has control.
+    pub(super) fn remote_panel(
+        &mut self,
+        agent: &model::Agent,
+        computer: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p = self.p;
+        let size = window.viewport_size();
+        let ww = size.width.as_f32();
+        let focus = self.cv.big || self.browser_big;
+        let remaining = ww - self.bar_width(ww);
+        let split = !focus && remaining >= SIDE_LEAST + CHAT_LEAST;
+        let width = if focus {
+            ww
+        } else if !split {
+            remaining
+        } else {
+            side_width(true, ww, self.bar_width(ww), self.side_w)
+        };
+        let inset = if focus { 18. } else { 16. };
+        let room = width - inset - if split { 0. } else { inset } - 40.;
+        let height = size.height.as_f32()
+            - layout::TITLEBAR
+            - inset
+            - 40.
+            - BROWSER_HEAD
+            - 2. * space::L
+            - control::BUTTON;
+        let (head, screen, foot) = if computer {
+            let (w, h) = page_fit(SCREEN_W, SCREEN_H, room - 4., Some(height - 4.));
+            let head = self.computer_head(agent, room, cx);
+            let screen = self.computer_screen(agent, w, h, window, cx);
+            let c = self.model.computer(&agent.id);
+            let person = c.person;
+            let mut footer = div().flex().items_center().gap(px(9.)).text_size(px(14.));
+            if c.running() {
+                footer = footer.child(div().size(px(8.)).rounded_full().bg(p.ok));
+            }
+            footer = footer.child(div().flex_1().min_w_0().truncate().child(if person {
+                "You have control".to_string()
+            } else if !c.asked.is_empty() {
+                c.asked.clone()
+            } else {
+                format!("{}'s computer", agent.name)
+            }));
+            if person || (c.running() && self.cv.image.is_some()) {
+                footer = footer.child(
+                    self.button(
+                        "computer-control",
+                        if person { "Give back" } else { "Take control" },
+                        true,
+                    )
+                    .flex_none()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.hand_computer(!person, window, cx)
+                    })),
+                );
+            }
+            (head, screen, footer)
+        } else {
+            self.browser_view(agent, room, Some(height), window, cx)
+        };
+        div()
+            .w(px(width))
+            .when(split, |d| d.h_full().flex_none())
+            .when(!split, |d| d.flex_1().min_h_0().pl(px(inset)))
+            .flex()
+            .pr(px(inset))
+            .pb(px(inset))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .p(px(20.))
+                    .gap(px(space::L))
+                    .rounded(px(26.))
+                    .bg(motion::mix(p.bg, self.accent(), 0.065))
+                    .when(split, |d| d.child(self.side_edge(width, cx)))
+                    .child(head.w_full().flex_none())
+                    .child(screen)
+                    .child(foot.w_full()),
+            )
+    }
+
     /// The Browser and Computer tabs, at the start of the panel's head.
     pub(super) fn panel_tabs(
         &self,
         agent: &model::Agent,
         computer: bool,
+        room: f32,
         cx: &mut Context<Self>,
     ) -> Div {
         let p = self.p;
-        let tint = thread::color(&agent.color, p.dark);
-        let tab = |id: &'static str, icon: Ico, words: &'static str, on: bool, ink: Hsla| {
+        let tab = |id: &'static str, icon: Ico, words: &'static str, on: bool| {
             div()
                 .id(id)
                 .role(Role::Tab)
                 .aria_label(words)
                 .tooltip(tip(words))
-                .size(px(24.0))
+                .h(px(32.))
+                .px(px(8.))
+                .gap(px(6.))
+                .text_size(px(13.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(px(radius::ROW - 2.0))
                 .cursor_pointer()
-                .when(on, |d| d.bg(p.bg).shadow_sm().text_color(ink))
+                .when(on, |d| d.bg(p.bg).shadow_sm().text_color(p.ink))
                 .when(!on, |d| {
                     d.text_color(p.ink_3).soft_hover(
                         transparent_black(),
@@ -736,17 +753,23 @@ impl Loom {
                     )
                 })
                 .child(Icon::new(icon).small())
+                .when(room >= 330. || (on && room >= 244.), |d| d.child(words))
         };
         let id = agent.id.clone();
-        let browser = tab("panel-browser", Ico::Globe, "Browser", !computer, p.ink).on_click(
+        let browser = tab("panel-browser", Ico::AppWindow, "Browser", !computer).on_click(
             cx.listener(move |this, _, _, cx| {
-                this.watch(Some(id.clone()), cx);
+                if computer {
+                    this.model.watch_open = true;
+                    this.watch(Some(id.clone()), cx);
+                }
             }),
         );
         let id = agent.id.clone();
-        let screen = tab("panel-computer", Ico::Monitor, "Computer", computer, tint).on_click(
+        let screen = tab("panel-computer", Ico::Monitor, "Computer", computer).on_click(
             cx.listener(move |this, _, _, cx| {
-                this.open_computer(id.clone(), cx);
+                if !computer {
+                    this.open_computer(id.clone(), cx);
+                }
             }),
         );
         div()
@@ -756,12 +779,12 @@ impl Loom {
             .gap(px(2.0))
             .rounded(px(radius::ROW))
             .bg(p.raised_2)
-            .child(browser)
             .child(screen)
+            .child(browser)
     }
 
-    /// Over the screen: the tabs and "NAME's computer"; ⋯, full screen and close.
-    fn computer_head(&mut self, agent: &model::Agent, cx: &mut Context<Self>) -> Div {
+    /// Tabs, More, Focus or Split, and Close.
+    fn computer_head(&mut self, agent: &model::Agent, room: f32, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let big = self.cv.big;
         let person = self.model.computer(&agent.id).person;
@@ -769,8 +792,10 @@ impl Loom {
         let corner = |id: &'static str, icon: Ico, tooltip: &'static str| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(tooltip)
                 .tooltip(tip(tooltip))
-                .p(px(space::XS))
+                .p(px(7.))
                 .rounded(px(radius::ROW))
                 .cursor_pointer()
                 .text_color(p.ink_3)
@@ -838,8 +863,7 @@ impl Loom {
                     .gap(px(space::S))
                     .text_size(px(size::SMALL))
                     .text_color(p.ink_2)
-                    .child(self.panel_tabs(agent, true, cx))
-                    .child(div().truncate().child(format!("{}'s computer", agent.name))),
+                    .child(self.panel_tabs(agent, true, room, cx)),
             )
             .child(
                 div()
@@ -858,9 +882,9 @@ impl Loom {
                     )
                     .child(
                         if big {
-                            corner("computer-big", Ico::Minimize, "Back beside the chat")
+                            corner("computer-big", Ico::Minimize2, "Split")
                         } else {
-                            corner("computer-big", Ico::Maximize, "Full screen")
+                            corner("computer-big", Ico::Maximize2, "Focus")
                         }
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.cv.big = !this.cv.big;
@@ -870,7 +894,7 @@ impl Loom {
                     )
                     .child(
                         corner("computer-close", Ico::X, "Close")
-                            .on_click(cx.listener(|this, _, _, cx| this.close_computer(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.close_remote(cx))),
                     )
                     // Over the screen, which is drawn after the head.
                     .children(menu.map(|menu| {
@@ -909,142 +933,6 @@ impl Loom {
             .detach();
         }
         self.cv.copied.map(|(words, _)| words)
-    }
-
-    /// The agent's computer beside its chat: the head, and the screen as big as the
-    /// panel lets it be at the screen's shape.
-    pub(super) fn computer_panel(
-        &mut self,
-        agent: &model::Agent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let p = self.p;
-        let size = window.viewport_size();
-        let width = {
-            let ww = size.width.as_f32();
-            side_width(true, ww, self.bar_width(ww), self.side_w)
-        };
-        // As tall as it was drawn, or the window's height under the title bar before.
-        let tall = match self.cv.panel_h.get() {
-            h if h > 0.0 => h,
-            _ => size.height.as_f32() - layout::TITLEBAR,
-        };
-        let (w, h) = page_fit(
-            SCREEN_W,
-            SCREEN_H,
-            width - 2.0 * space::L - 4.0,
-            Some(tall - 2.0 * space::L - space::M - BROWSER_HEAD - 4.0),
-        );
-        let head = self.computer_head(agent, cx);
-        let screen = self.computer_screen(agent, w, h, window, cx);
-        let panel_h = self.cv.panel_h.clone();
-        div()
-            .w(px(width))
-            .h_full()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(space::M))
-            .p(px(space::L))
-            .relative()
-            .border_l_1()
-            .border_color(p.line)
-            .child(
-                canvas(
-                    move |b, _, _| panel_h.set(b.size.height.as_f32()),
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            )
-            .child(self.side_edge(width, cx))
-            .child(head)
-            .child(screen)
-    }
-
-    /// The agent's computer big over the window, from the panel's full screen control.
-    /// Esc, the same control or a click beside it puts it back beside the chat.
-    pub(super) fn computer_full(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
-        if !self.cv.big {
-            return None;
-        }
-        let agent = self
-            .model
-            .selected
-            .as_ref()
-            .and_then(|id| self.model.agent(id))
-            .filter(|a| {
-                self.screen == Screen::Chat
-                    && self.computer_shows()
-                    && self.model.computers.watching.as_deref() == Some(a.id.as_str())
-            })
-            .cloned();
-        let Some(agent) = agent else {
-            self.cv.big = false;
-            return None;
-        };
-        let p = self.p;
-        let k = motion::arrive(&SharedString::from("computer-full"), 0.15);
-        if k < 1.0 {
-            window.request_animation_frame();
-        }
-        let size = window.viewport_size();
-        let (w, h) = (size.width.as_f32(), size.height.as_f32() - layout::TITLEBAR);
-        let card_w = (w - 2.0 * space::XL).max(320.0);
-        let card_h = (h - 2.0 * space::XL).max(240.0);
-        let (sw, sh) = page_fit(
-            SCREEN_W,
-            SCREEN_H,
-            card_w - 2.0 * space::L - 4.0,
-            Some(card_h - 2.0 * space::L - space::M - BROWSER_HEAD - 4.0),
-        );
-        let head = self.computer_head(&agent, cx);
-        let screen = self.computer_screen(&agent, sw, sh, window, cx);
-        Some(
-            div()
-                .id("computer-full")
-                .absolute()
-                .top(px(layout::TITLEBAR))
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .occlude()
-                .opacity(k)
-                .bg(black().opacity(0.45))
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.cv.big = false;
-                        cx.notify();
-                    }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(space::M))
-                        .p(px(space::L))
-                        .bg(p.bg)
-                        .rounded(px(radius::WINDOW))
-                        .border_1()
-                        .border_color(p.line_strong)
-                        .shadow_lg()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(head.w(px(sw + 4.0)))
-                        .child(screen),
-                ),
-        )
     }
 
     /// The agent's computer as a small window at the chat's bottom right, while it uses
@@ -1499,32 +1387,112 @@ impl Loom {
                 this.send(f);
                 cx.notify();
             }));
-        let picked = self.model.system_of(&a.id).map(|s| s.id.clone());
-        let tiles = self.system_tiles(
-            "edit-system",
-            picked,
-            |this, id| {
-                let Some(agent) = this.model.editing.clone() else {
-                    return;
+        let p = self.p;
+        let system = self.model.system_of(&a.id).map(|picked| {
+            let mut menu = menu_card(p, 238.);
+            let mut current = div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .px(px(15.))
+                .h(px(55.))
+                .rounded(px(13.))
+                .bg(p.bg)
+                .border_1()
+                .border_color(p.line);
+            for s in &self.model.computers.systems {
+                let icon = || {
+                    super::spools::mark_glyph(
+                        (!s.icon_svg.is_empty()).then_some(s.icon_svg.as_str()),
+                        &s.name,
+                        20.,
+                        p.ink,
+                    )
                 };
-                let f = this.model.set_computer_system(&agent, &id);
-                this.send(f);
-            },
-            cx,
-        );
+                let id = s.id.clone();
+                let selected = s.id == picked.id;
+                if selected {
+                    current = current
+                        .child(icon())
+                        .child(div().flex_1().truncate().child(s.name.clone()));
+                }
+                menu = menu.child(
+                    div()
+                        .id(SharedString::from(format!("edit-system-{id}")))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .rounded(px(9.))
+                        .cursor_pointer()
+                        .flex_none()
+                        .p(px(10.))
+                        .soft_hover(transparent_black(), p.hover, None)
+                        .child(icon())
+                        .child(div().flex_1().child(s.name.clone()))
+                        .when(selected, |d| d.child(Icon::new(Ico::Check).small()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.edit_pop = None;
+                            if !selected {
+                                if let Some(agent) = this.model.editing.clone() {
+                                    let f = this.model.set_computer_system(&agent, &id);
+                                    this.send(f);
+                                }
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            div()
+                .px(px(space::L))
+                .py(px(8.))
+                .child(self.editor_picker(
+                    "computer-os",
+                    "Operating system",
+                    current.child(Icon::new(Ico::ChevronDown).small()),
+                    menu,
+                    cx,
+                ))
+                .child(
+                    div()
+                        .mt(px(12.))
+                        .text_size(px(13.))
+                        .text_color(p.ink_2)
+                        .child(picked.about.clone()),
+                )
+        });
         div()
             .flex()
             .flex_col()
             .child(switch)
-            // Under the switch's row, in line with its words.
-            .children(tiles.map(|t| div().px(px(space::L)).pb(px(space::M)).child(t)))
-            .child(self.row(None, "Reset computer", None, Some(reset.into_any_element())))
-            .child(self.row(
-                None,
-                "Remove computer",
-                None,
-                Some(remove.into_any_element()),
-            ))
+            .children(system)
+            .child(
+                div()
+                    .id("manage-computer")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .p(px(space::L))
+                    .child("Manage computer")
+                    .child(Icon::new(Ico::ChevronDown).small())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.manage_computer = !this.manage_computer;
+                        this.computer_remove_armed = false;
+                        cx.notify();
+                    })),
+            )
+            .when(self.manage_computer, |d| {
+                d.child(
+                    div()
+                        .px(px(space::L))
+                        .pb(px(10.))
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(10.))
+                        .child(reset)
+                        .child(remove),
+                )
+            })
             .into_any_element()
     }
 }

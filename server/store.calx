@@ -153,6 +153,9 @@ CREATE TABLE IF NOT EXISTS posts_untold (
 CREATE TABLE IF NOT EXISTS conversation_programs (
     conversation TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), program TEXT NOT NULL,
     summary_from TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS chat_picks (
+    conversation TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    user TEXT NOT NULL REFERENCES users(id), program TEXT NOT NULL, config TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS model_fallbacks (
     conversation TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id), now TEXT NOT NULL DEFAULT '',
     card TEXT NOT NULL DEFAULT '', back TEXT NOT NULL DEFAULT '');
@@ -1466,6 +1469,15 @@ impl Store {
         _ = try self.db.execute(String("INSERT INTO acp_agents (name, command, args) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET command = excluded.command, args = excluded.args"), [t(name), t(command), t("{Json.Array(list)}")])
     }
 
+    // Only the installed catalog, never credentials or the remote registry.
+    pub fn brain_stamp(self) -> String ! Error {
+        var stamp = String()
+        for r in try self.db.query(String("SELECT a.name,s.source,s.version FROM acp_agents a LEFT JOIN acp_settings s ON a.name=s.name ORDER BY a.name"), []) {
+            stamp.push_str("{text(r[0].copy())}\t{text(r[1].copy())}\t{text(r[2].copy())}\n")
+        }
+        return stamp
+    }
+
     pub fn acp_agent(self, name: String) -> AcpAgent? ! Error {
         let row = try self.db.query_one(String("SELECT a.name, a.command, a.args, s.source, s.version, s.env FROM acp_agents a LEFT JOIN acp_settings s ON s.name = a.name WHERE a.name = ?"), [t(name)])
         let r = row else return none
@@ -2002,7 +2014,25 @@ impl Store {
     // agent's. With `from`, the program it was on, its next turn starts with
     // loom's summary of it; with "", it doesn't.
     pub fn set_conversation_program(self, user: String, conversation: String, program: String, from: String) ! Error {
+        _ = try self.db.execute(String("DELETE FROM chat_picks WHERE user=? AND conversation=? AND program!=?"), [t(user.copy()), t(conversation.copy()), t(program.copy())])
         _ = try self.db.execute(String("INSERT INTO conversation_programs (conversation, user, program, summary_from) VALUES (?, ?, ?, ?) ON CONFLICT (conversation) DO UPDATE SET program = excluded.program, summary_from = excluded.summary_from WHERE conversation_programs.user = excluded.user"), [t(conversation), t(user), t(program), t(from)])
+    }
+
+    pub fn chat_picks(self, user: String, conversation: String, program: String) -> Json ! Error {
+        let row = try self.db.query_one(String("SELECT config FROM chat_picks WHERE user=? AND conversation=? AND program=?"), [t(user), t(conversation), t(program)]) else return Obj.new().done()
+        return try parse(text(row[0].copy()))
+    }
+
+    pub fn pick_chat(self, user: String, conversation: String, program: String, config: Json) ! Error {
+        var kept = config.copy()
+        if let Json.Object(previous) = try self.chat_picks(user.copy(), conversation.copy(), program.copy()) {
+            if let Json.Object(m) = mut kept {
+                for (key, _) in previous {
+                    if not m.contains(key.copy()) { m.insert(key.copy(), Json.Null) }
+                }
+            }
+        }
+        _ = try self.db.execute(String("INSERT INTO chat_picks (user,conversation,program,config) VALUES (?,?,?,?) ON CONFLICT(conversation) DO UPDATE SET program=excluded.program, config=excluded.config WHERE chat_picks.user=excluded.user"), [t(user), t(conversation), t(program), t("{kept}")])
     }
 
     // The program `conversation` was moved to, if it was.

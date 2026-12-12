@@ -1,8 +1,10 @@
 # In the chat
 
-Each agent has one chat that never ends. Choose an agent in the sidebar to talk to it, and on the desktop start typing: the message box has the keys as a chat opens, and when you come back to the window. Its name over the chat opens its menu: Pin to top, Move to folder, Hide, Edit agent, Ask on the side and Delete agent. Its activity, its memory, the program the chat runs on and **Start fresh** are on its edit page ([Making an agent](agents.md#making-an-agent)). Start fresh and Delete agent can't be undone, so each asks for a second click.
+Each agent has one chat that never ends. Choose an agent in the sidebar to talk to it, and on the desktop start typing: the message box has the keys as a chat opens, and when you come back to the window. Click its name above the chat for Edit agent, Brain, Memories, Routines, Open browser and Pinned messages. Right-click the agent in the sidebar to pin it, move it or mute it. Choose **More** there to hide or delete it, make it secluded or ask on the side. Its activity, its memory, the program the chat runs on and **Start fresh** are on its edit page ([Making an agent](agents.md#making-an-agent)). Start fresh and Delete agent can't be undone, so each asks for a second click.
 
 ## The sidebar
+
+On desktop, pick an agent on the rail at the left. The button above the agents opens the full sidebar. In a narrow window it floats over the chat until you choose a conversation, click outside or press Esc. The name over the chat opens the agent's menu. To change the model, effort or permissions, use the controls above the message box.
 
 The sidebar lists, from the top:
 
@@ -10,7 +12,7 @@ The sidebar lists, from the top:
 - **Waiting on you**, while an agent waits on a question or a permission, with what it asks under its name. It goes back to its place once you've answered. A pinned agent keeps its tile instead.
 - **Your agents and group chats** ([Group chats](#group-chats)) in one list, in your order, a line each, with what an agent is on after its name while it works. Drag one to put it somewhere else: a line shows where it will go. Tiles drag among the tiles.
 - **Folders** you make, in the list: **New folder** in the **+ New** menu, or **Move to folder** in an agent's menu. Click a folder's name to open or shut it, and right-click it to rename or delete it. Drag an agent or a group chat onto a folder's name to put it in, or out of the folder to take it out. Deleting a folder keeps what was in it.
-- **+ New**, at the end of the list: a new group chat, agent or folder. Right-clicking the empty space or a folder's name opens the same.
+- **New**, the plus above the list or at the foot of the rail: a new group chat, agent or folder. Right-clicking the empty space or a folder's name opens the same.
 - **Hidden**, at the bottom and shut until you open it: agents you hid with **Hide** in their menu. **Show** brings one back.
 
 Your order, folders and hidden agents are kept on the server, so every device shows the same. On the iPhone, long-press an agent or a group chat and drag it to move it, or let go for Move to folder and Hide; long-press a folder's name to rename or delete it.
@@ -37,7 +39,7 @@ On the iPhone the ring is in the chat's header too, and a tap opens its card as 
 
 ## Branching
 
-To try another way from some point without losing the chat, point at a message and choose **Branch from here** by its corner, or right-click it and choose it. A branch is a chat of its own with the same agent, named after the message's first words, which goes on from that message: the agent is given the chat up to it, and nothing after. Your chat goes on as it was. Each branch is a line under the message it goes on from; click it to open the branch in the chat's place, under a strip with the way back.
+To try another way from some point without losing the chat, point at a message and choose **Branch from here** from **⋯**, or right-click it and choose it. A branch is a chat of its own with the same agent, named after the message's first words, which goes on from that message: the agent is given the chat up to it, and nothing after. Your chat goes on as it was. Each branch is a line under the message it goes on from; click it to open the branch in the chat's place, under a strip with the way back.
 
 ## Group chats
 
@@ -51,11 +53,11 @@ Each answer is the agent's own, with its memory, tools and permissions. It sees 
 
 Click the group chat's name over the chat to change its name, members, colour, and who answers when loom can't tell, the agent you pick or the one that answered last. Its **Corrections** are the examples you made, newest first; the × by one forgets it. **Following** has what the group chat follows ([Following Acta and T3](#following-acta-and-t3)). **Usage** says how many tokens its agents' answers there used today and this month, and on its own line, how many loom's picking used. Right-click a group chat in the sidebar to delete it. On the iPhone, the people icon at the chat's top opens these, and swiping a correction left forgets it.
 
-The picking is done by a small, fast model: Claude Haiku 5.5, unless you pick another in [Agent defaults](agents.md#agent-defaults). It's ready when you open the app or a group chat, so a message is picked for in about a second. What it reads to pick an agent is the agent's **What it's for** line ([Making an agent](agents.md#making-an-agent)), its skills and its MCP servers.
+The picking is done by a small, fast model: Claude Haiku 5.5, unless you pick another in [Agent defaults](agents.md#agent-defaults). It's ready when you open the app or a group chat, so a message is picked for in about a second. What it reads to pick an agent is the agent's **Role** ([Making an agent](agents.md#making-an-agent)), its skills and its MCP servers.
 
 ## Replying to a message
 
-Point at a message, yours or an agent's, and choose **Reply** by its corner, or right-click it and choose **Reply**. With the message box empty, ↑ replies to the newest message. On the iPhone, swipe left on a message, or long-press it and choose **Reply**.
+Point at a message, yours or an agent's, and choose **Reply** below the message, or right-click it and choose **Reply**. With the message box empty, ↑ replies to the newest message. On the iPhone, swipe left on a message, or long-press it and choose **Reply**.
 
 Select words in a message for a small bar with **Copy**, **Quote** and, in an agent's reply, **Ask about this**. These are in the right-click menu too. Quote and Ask about this quote only the words you selected. On the desktop the keyboard selects too: click in a message's words, then Shift with the arrows, Home or End moves the selection's end, on into the next message, Ctrl+A (⌘A) selects the whole message, and Ctrl+C (⌘C) copies. On the iPhone, long-press a message and choose **Select text**; the selection has Quote and Ask about this.
 
@@ -65,11 +67,11 @@ What you reply to shows over the message box, "Replying to Juniper" with its fir
 
 Press Ctrl+F (⌘F on a Mac) to find words in the open chat. A small box opens at the top right of the chat, and every match is marked in yellow, the one you're on brighter, with where it is ("3 of 7"). It finds in the whole chat, however far back, and starts on the newest match. Enter goes back to the one before, Shift+Enter on to the next, and so do the arrows in the box. Esc or × closes it and the marks go.
 
-To search every chat at once, press Ctrl+Shift+F (⌘⇧F) for the search in the sidebar.
+To search every chat at once, press Ctrl+Shift+F (⌘⇧F) for the search in the sidebar. Choose a result to jump to that message in its chat, group or thread.
 
 ## Pinned messages
 
-Point at a message and choose the pin by its corner, or right-click it and choose **Pin**, to keep it at hand. Agents can pin messages too. Each chat has its own pins.
+Point at a message and choose the pin below it, or right-click it and choose **Pin**, to keep it at hand. Agents can pin messages too. Each chat has its own pins.
 
 The pin over the chat, with how many there are, opens them under it, newest first; so does Ctrl+Shift+P (⌘⇧P on a Mac). Each pin shows as in the chat, under who said it and when. Long ones are cut at about four lines, and **Show more** opens them. Point at a pin for **Jump**, which goes to the message in the chat, **Copy** and **Unpin**, which has **Undo** for a few seconds. ↑ and ↓ move between pins and Enter jumps. Click outside or press Esc to close it.
 
@@ -110,15 +112,15 @@ An agent can show a view in its reply, such as a dashboard, a form or a small ap
 - **Menus and sheets.** A view can have menus of its own, from its buttons or a right click, and sheets that open over the chat, with the agent's thread, the view's title and **Close**. Only your press opens a sheet. Esc, **Close** or a click around it closes it.
 - **Reminders.** A view such as a timer can remind you later. The notification comes from its agent, with the view's title, and opens the view. The view's menu lists them under **Reminders**, each with when it comes, and × stops one; on the iPhone, tap it.
 
-A view can play sound, such as a drum machine, once you press in it, and only while it's on screen. While one plays, a speaker with moving bars shows in the chat's header: click it to mute every view playing in the chat, and again to hear them, or choose **Mute** in a view's menu for that one. **Views can play sound** in [Settings](settings.md#app--notifications) turns them all off.
+A view can play sound, such as a drum machine, once you press in it, and only while it's on screen. While one plays, a speaker with moving bars shows in the chat's header: click it to mute every view playing in the chat, and again to hear them, or choose **Mute** in a view's menu for that one. **Views can play sound** in [Settings](settings.md#notifications-and-sounds) turns them all off.
 
 A view can have sounds and videos with players of their own: a video with a bar under it (play, where it's at, the time, volume and full screen), and a sound as a row with a round play button and its waveform. They play once you press them. A video that starts by itself plays muted.
 
 ## Live views
 
-Ask an agent to keep a view up to date ("keep an eye on the build until 22:00") and it shows a live view: a script, or the agent itself, updates it every few minutes for as long as you asked, two hours unless you say, without the agent staying awake. A line under it says so: a short thread in the agent's colour, then **Live**, when it last updated and until when, with **Renew**, **Pause** and **Stop** on the right. Right-click the view for the same, with **Update now**; on the iPhone, tap ⋯ at the line's end or long-press the view.
+Ask an agent to keep a view up to date ("keep an eye on the build until 22:00") and it shows a live view. A script or the agent updates it every few minutes for as long as you asked, two hours unless you say. Under the view, **Live** shows when it last updated and until when, with **Renew**, **Pause** and **Stop**. Right-click the view for the same, with **Update now**; on the iPhone, tap ⋯ at the line's end or long-press the view.
 
-- While it updates, its thread waves and the line says "updating…".
+- While it updates, the line says "updating…".
 - An update that fails keeps what the view showed last, and the line says when it couldn't update and how old what it shows is. Point at it to see why. Three failures in a row pause it, and its agent is told, to fix it.
 - **Renew** gives it as long again, from now. **Stop** ends it, and the view stays as it last was; you can still renew it for a week.
 
@@ -144,15 +146,21 @@ In the viewer, the wheel zooms toward the pointer and dragging moves the picture
 
 ## Deleting a message
 
-Point at a message, yours or an agent's, and choose **Delete** from the **⋯** by its corner, or right-click it and choose **Delete**. On the iPhone, long-press it and choose **Delete**. It goes at once, for every device, and leaves a quiet line where it was: "You deleted a message", or "Juniper's message was deleted", so replies to it still make sense. A reply that quoted it says the original was deleted. With your next message, the agent is told the message is gone, and doesn't see it again.
+Point at a message, yours or an agent's, and choose **Delete** from the **⋯** below it, or right-click it and choose **Delete**. On the iPhone, long-press it and choose **Delete**. It goes at once, for every device, and leaves a quiet line where it was: "You deleted a message", or "Juniper's message was deleted", so replies to it still make sense. A reply that quoted it says the original was deleted. With your next message, the agent is told the message is gone, and doesn't see it again.
 
 ## Long messages and tables
 
-A message longer than about ten lines is cut when you open its chat, with **Show more** under it to read the rest in place and **Show less** to fold it again. On the iPhone, a tap on the cut words opens it too. A reply that comes while you're in the chat, what you send, and new replies you haven't read yet show in full.
+Desktop chats show messages in full, even when you reopen a chat. On the iPhone, older messages you've read fold after about ten lines. Tap the words or **Show more** to read the rest.
 
 A message with a table or a block of code takes the chat's width, yours as well as an agent's, and a table's words wrap only between them. A table too wide for the chat scrolls sideways.
 
 Under a table in an agent's reply, a quiet line says how many rows it has, with **Copy**, which copies it as CSV for a spreadsheet. Its arrow has **Copy as CSV**, **Copy as Markdown** and **Copy as text**.
+
+## Drafts beside the chat
+
+In an email draft, click the arrow beside the recipient to check who it's from and which thread it replies to. If you have a choice of accounts, **From** stays visible. Click **⋯** to read the original message, or **Edit** to change the draft.
+
+Drafts stay in the conversation unless you choose **Split** in a wide window. **Focus** gives the draft the whole window. **Split** or Esc brings the chat back. Close the panel to keep drafts inline. Loom remembers the choice for this chat on this device, even after a restart. A different draft never opens in its place. Sending, rejecting and undoing work the same in either place.
 
 ## Files in the message box
 
@@ -184,7 +192,7 @@ In their thread, a message one agent sends another sits on your side, tinted wit
 
 ## The + menu
 
-The **+** before the message box, or `/` in an empty one, opens a menu with a search at the top:
+The paperclip in the message box, or `/` in an empty one, opens a menu with a search at the top:
 
 - **Attach files** (Ctrl+U, or Cmd+U on a Mac), **Paste image** when you've copied one, and **Recent files**, the files sent or received lately in any of your chats, which go again without uploading.
 - **Skills**: pick one and it sits in your message, as a mention does. The agent reads it before it answers.
@@ -199,7 +207,7 @@ On an iPhone, **+** opens a sheet with the same lists, and your newest photos in
 
 Type a colon and the start of a name, such as `:so`, and a row of matching emoji opens over the message box, your own first. The arrows move through it, Tab or Enter takes one, a click takes one, and Esc shuts it. Typing the whole name with its closing colon, `:sob:`, turns it into 😭 straight away. Nothing is turned inside `code`.
 
-The smiley beside the microphone opens the picker: search at the top, a tab for each group (Recently used, Your emoji, then Unicode's), and the emoji under the pointer big at the bottom, with its names and the skin-tone hand. It opens above the message box where it fits there, and otherwise on the side with more room, as below a new chat's message box, which moves up to make room for it when it fits on neither side. A click puts an emoji in and the picker stays open for the next; Esc, a click outside it, the smiley again or sending shuts it. Right-click the smiley for **Hide emoji button**. Names and **Emoji** in the + menu still work without it.
+The smiley beside the microphone opens the picker: search at the top, a tab for each group (Recently used, Your emoji, then Unicode's), and the emoji under the pointer big at the bottom, with its names and the skin-tone hand. It opens above the message box where it fits there, and otherwise on the side with more room, as below a new chat's message box, which moves up to make room for it when it fits on neither side. A click puts an emoji in and the picker stays open for the next; Esc, a click outside it, the smiley again or sending shuts it. Right-click the smiley for **Hide emoji button**. Names and **Emoji** in the paperclip menu still work without it.
 
 A message of only one to three emoji shows them big. Under the pointer an emoji shows its name. Right-click one of your own for **Copy name**.
 
@@ -223,7 +231,7 @@ The first script waits a moment, while the instance downloads Deno, which runs t
 
 The tools that reach your app and devices are given to the agent directly as well: adding a server, the command that installs one, your devices, cards in replies, and searching your chats. An agent setting loom up for you doesn't have to look them up first.
 
-Code Mode is on for every agent. To give an agent each tool plainly instead, turn off **Code Mode** on its edit page, under **Knows**. The change starts with the agent's next message, in a fresh session, so its tools never change in the middle of one.
+Code Mode is on for every agent. To give an agent each tool plainly instead, turn off **Code Mode** under **Edit agent** > **Permissions**. The change starts with the agent's next message, in a fresh session, so its tools never change in the middle of one.
 
 ## A message while it answers
 
@@ -261,7 +269,7 @@ The chat stays on the backup from then on, since usage limits last hours and onl
 
 ## Moving a chat to another program
 
-**Runs on**, under **This chat** on the agent's edit page, lists the programs on the instance, with the one the chat runs on picked. Pick another, and the next reply says the chat moved, in one line.
+**Runs on**, under **Brain** > **This chat** on the agent's edit page, lists the programs on the instance, with the one the chat runs on picked. Pick another, and the next reply says the chat moved, in one line.
 
 The new program starts with loom's own summary of the chat: what you asked, oldest first, then the newest of the chat word for word. It's made from the chat itself, not by a model, so it costs nothing and works even when the old program can't answer. The agent can search the chat for anything older.
 

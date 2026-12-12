@@ -12,7 +12,7 @@
 // side preview on a click (acta_ui.rs, card_side); the ring in the header opens the context card,
 // with the plan's limits under it (app.rs, context_ring); the header's pin opens the chat's pins
 // (pins_pop); a message's bar puts the person's reactions on it (message_bar), and its Reply and ⋯, or words selected in it, put a reply bar
-// over the composer or open its menu (reply_bar, ctx_menu); the + opens its menu (plus_menu,
+// over the composer or open its menu (reply_bar, ctx_menu); the paperclip opens its menu (plus_menu,
 // plus_sub); a row drags to a new place (droppable); and the sidebar collapses to the rail, as
 // it is anyway in a narrow window (rail.rs), or with no room for the rail, as on a phone, opens
 // over the chat from the header. The header gives way in a narrow window as the app's does (model/header.rs).
@@ -24,20 +24,21 @@
 // The composer's main button is voice mode while the composer is empty in an agent's chat, Send
 // once something's typed, and Stop while the agent answers, its icon fading and growing into the
 // next (desktop/src/live_ui.rs, composer_main). Voice mode starts live mode, only once it's clicked
-// (desktop/src/model/live.rs): its view takes the chat's place, one thread across it that waves in
-// ink by the speech's level while the agent speaks and in grey by the mic's while you talk, the
-// words under it, and Text, Mute and End. The talk is scripted: you ask, the agent thinks and
+// (desktop/src/model/live.rs): its view takes the chat's place, with the agent above the words
+// and Text, Mute and End. The talk is scripted: you ask, the agent thinks and
 // answers in two sentences, and listens again. End leaves the talk in the chat as messages.
 //
 // It plays only while it's on screen, and with reduced motion it shows each chat's end instead.
 import { draft } from './draft';
 import { keysIn } from './keys';
-import { threadOf, threadsIn, tieOf, tiesIn, yarnsIn, type Mood, type Thread } from './thread';
+import { modelPicker } from './models';
+import { automaticFace, characters, loopPath, threadOf, threadsIn, tieOf, tiesIn, yarnsIn, type Mood, type Thread } from './thread';
 // Weft's web renderer, as the instance draws views with it: it sets window.weft.
 import '../../../design/weft.js';
 
 declare const weft: {
-	render: (view: unknown, root: HTMLElement, opts: { accent?: string; sound?: false; live?: { act: (command: string) => void } }) => void;
+	render: (view: unknown, root: HTMLElement, opts: { accent?: string; reply?: boolean; sound?: false; live?: { act: (command: string) => void }; onPress?: (press: { submit?: boolean }) => void }) => void;
+	invalid: (root: HTMLElement, errors: Record<string, string>) => void;
 };
 
 /** A live view's badge (protocol.md, "Live views"), as the instance sends it in the view. */
@@ -148,11 +149,6 @@ function levelIn(words: Said[], e: number) {
 	}
 	return 0;
 }
-/** A token's colour as red, green and blue, so the thread can ease from grey to ink. */
-const rgbOf = (hex: string): [number, number, number] => {
-	const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
-	return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [128, 128, 128];
-};
 
 /** Lucide's crossed-out pin, as the app's Unpin has it (Ico::PinOff). */
 const UNPIN_ICON =
@@ -200,6 +196,13 @@ function writing(said: HTMLElement) {
 }
 
 export function play(app: HTMLElement) {
+	let scale = 1;
+	// DOM rectangles and pointer events are in viewport pixels, but a positioned
+	// child uses the demo's zoomed coordinates.
+	const rect = (el: Element | Range) => {
+		const r = el.getBoundingClientRect();
+		return new DOMRect(r.x / scale, r.y / scale, r.width / scale, r.height / scale);
+	};
 	threadsIn(app);
 	yarnsIn(app);
 	const head = threadOf(app.querySelector('svg[data-head]'))!;
@@ -234,9 +237,24 @@ export function play(app: HTMLElement) {
 	// its pill's dot and preview with it; a tick ticks a subtask, and the counts follow; the tabs
 	// show Details, Comments and Activity, and Comment adds what was typed to the comments.
 	const actaSide = app.querySelector<HTMLElement>('[data-acta-side]');
-	const sidePill = app.querySelector<HTMLElement>('.acta-pill[data-card="LIFE-4"]');
+	const sidePill = lists.juniper.querySelector<HTMLElement>('.acta-pill[data-card="LIFE-4"]');
+	const focusCard = (button: HTMLButtonElement, on: boolean) => {
+		button.title = on ? 'Split' : 'Focus';
+		button.setAttribute('aria-label', button.title);
+		button.querySelector('path')!.setAttribute('d', on
+			? 'M20 10h-6V4m0 6 7-7M4 14h6v6m0-6-7 7'
+			: 'M14 4h6v6M20 4l-7 7M10 20H4v-6m0 6 7-7');
+	};
 	if (actaSide && sidePill) {
+		const focus = actaSide.querySelector<HTMLButtonElement>('[data-focus]')!;
+		const expand = (on: boolean) => {
+			actaSide.classList.toggle('focus', on);
+			focusCard(focus, on);
+		};
+		focus.onclick = () => expand(!actaSide.classList.contains('focus'));
 		const show = (open: boolean) => {
+			if (open && !workspace.hidden) showSpace();
+			expand(false);
 			actaSide.hidden = !open;
 			if (open) sidePill.blur();
 		};
@@ -461,8 +479,8 @@ export function play(app: HTMLElement) {
 	/** Where the card hangs: under the ring, centred on it, and kept 8px inside the window
 	 * (app.rs, context_ring, snap_to_window_with_margin). */
 	const placeCard = () => {
-		const frame = app.getBoundingClientRect();
-		const at = ring.getBoundingClientRect();
+		const frame = rect(app);
+		const at = rect(ring);
 		const room = app.clientWidth;
 		const width = Math.min(300, room - 16);
 		const middle = (at.left + at.right) / 2 - frame.left - app.clientLeft;
@@ -490,9 +508,6 @@ export function play(app: HTMLElement) {
 	ring.addEventListener('click', () => showCard(!cardKept, !cardKept));
 	document.addEventListener('pointerdown', (e) => {
 		if (cardKept && !ringAt.contains(e.target as Node)) showCard(false);
-	});
-	document.addEventListener('keydown', (e) => {
-		if (e.key === 'Escape' && !card.hidden) showCard(false);
 	});
 	// Compact now leaves a tenth, as a compaction does, and loom's line where it happened; a
 	// fresh session starts from nothing, with its line where it starts. In the group chat both
@@ -541,9 +556,6 @@ export function play(app: HTMLElement) {
 	};
 	const unreply = () => (replyBar.hidden = true);
 	app.querySelector('[data-reply-x]')!.addEventListener('click', unreply);
-	for (const b of app.querySelectorAll<HTMLButtonElement>('.msgs .reply-btn')) {
-		b.addEventListener('click', () => replyTo(b.closest<HTMLElement>('.row')!));
-	}
 	/** A message lit for a moment, as Jump in the pins leaves it. */
 	const flash = (row: HTMLElement) => {
 		row.classList.add('lit');
@@ -567,9 +579,9 @@ export function play(app: HTMLElement) {
 			picked = tpl('demo-picked');
 			if (!row.classList.contains('reply')) picked.querySelector('[data-pick="ask"]')!.remove();
 			app.append(picked);
-			const at = app.getBoundingClientRect();
-			const column = chatPane.getBoundingClientRect();
-			const r = sel!.getRangeAt(0).getBoundingClientRect();
+			const at = rect(app);
+			const column = rect(chatPane);
+			const r = rect(sel!.getRangeAt(0));
 			const [w, h, gap] = [picked.offsetWidth, picked.offsetHeight, 8];
 			const left = column.left + gap;
 			const x = Math.min(Math.max(r.left + r.width / 2 - w / 2, left), Math.max(column.right - gap - w, left));
@@ -621,44 +633,30 @@ export function play(app: HTMLElement) {
 			if (!on && !mark.dataset.by) mark.remove();
 		}
 		if (marks && !marks.children.length) marks.remove();
-		mineOn(row);
 	};
 	/** The person's own reactions on a message. */
 	const mineOf = (row: HTMLElement) => new Set([...row.querySelectorAll<HTMLElement>('.reacts > .react[data-mine]')].map((m) => m.dataset.emoji!));
-	/** The bar's quick reactions, lit where they're the person's. */
-	const mineOn = (row: HTMLElement) => {
-		const mine = mineOf(row);
-		for (const b of row.querySelectorAll<HTMLElement>('.msg-bar .bar-react')) b.setAttribute('aria-pressed', String(mine.has(b.dataset.emoji!)));
-	};
-	/** Where a message's bar sits (docs/design.md, "A message's bar"): on its bubble's top right
-	 * corner, the person's or a reply's first, or, with none or a reply that starts with
-	 * something else, on the message's own box, the row. */
-	const barHome = (row: HTMLElement) => {
-		if (!row.classList.contains('reply')) return row.querySelector<HTMLElement>(':scope > .bubble');
-		const first = [...(row.querySelector('.body')?.children ?? [])].find((c) => !c.matches('.who, .routed'));
-		return first?.matches('.said') ? (first as HTMLElement) : null;
-	};
-	/** A message's bar and its reactions: the bar put on its bubble, each quick emoji on or off,
-	 * and the smiley, which here puts 👀 on or off where the app opens the whole picker. */
+	/** Both senders use one toolbar. The demo toggles eyes where the app opens the picker. */
 	const reactsOf = (row: HTMLElement) => {
-		const bar = row.querySelector<HTMLElement>(':scope > .msg-bar');
-		const home = barHome(row);
-		if (bar && home) home.append(bar);
-		for (const b of row.querySelectorAll<HTMLElement>('.msg-bar .bar-react')) {
-			b.addEventListener('click', () => react(row, b.dataset.emoji!, !mineOf(row).has(b.dataset.emoji!)));
-		}
+		const bar = tpl('demo-message-bar');
+		bar.querySelector('.reply-btn')!.addEventListener('click', () => replyTo(row));
+		bar.dataset.time = row.dataset.when?.split(' ').at(-1) ?? '';
+		bar.querySelector('[data-copy-reply]')!.addEventListener('click', () => {
+			navigator.clipboard?.writeText(wordsOf(row)).catch(() => {});
+		});
+		bar.querySelector('[data-pin-reply]')!.addEventListener('click', () => pin(row, !pinned.has(row)));
+		row.append(bar);
 		row.querySelector('.msg-bar .bar-pick')?.addEventListener('click', () => react(row, '👀', !mineOf(row).has('👀')));
 		for (const m of row.querySelectorAll<HTMLElement>('.reacts > .react')) {
 			m.addEventListener('click', () => react(row, m.dataset.emoji!, !('mine' in m.dataset)));
 		}
-		mineOn(row);
 	};
 	app.querySelectorAll<HTMLElement>('.msgs .row[data-msg]').forEach(reactsOf);
 	// A message's ⋯ on its bar opens its menu under the bar, the bar kept and ⋯ lit while it's
 	// open: what the bar doesn't have, Copy, Pin or Unpin, Branch from here, Make a card… and,
 	// after a line, Delete, which goes at once and leaves a quiet mark where it was (docs/chat.md,
 	// "Deleting a message"; app.rs, ctx_menu, deleted_mark). A right click on a view in it opens
-	// the whole menu: its quick reactions on top, then a line, the view's own items, Copy as picture, Save as picture… and Save as app…, then a
+	// the whole menu: the view's own items, Copy as picture, Save as picture… and Save as app…, then a
 	// line (view_menu.rs), and a live view's controls before those, then a line. Branch from
 	// here, Make a card… and the view's picture and app items only close it here.
 	let menu: HTMLElement | null = null;
@@ -704,11 +702,11 @@ export function play(app: HTMLElement) {
 			line.setAttribute('role', 'separator');
 			menu.prepend(...items, line);
 		}
-		// Its quick reactions over everything, each the person's own on or off, and the smiley,
+		// Its quick reactions before Delete, each the person's own on or off, and the smiley,
 		// which puts 👀 on or off here (app.rs, react_strip). A pick shuts the menu.
 		const strip = menu.querySelector<HTMLElement>('.menu-reacts');
 		if (strip) {
-			menu.prepend(strip, strip.nextElementSibling!);
+			menu.querySelector('[data-act="delete"]')!.before(strip, strip.nextElementSibling!);
 			const mine = mineOf(row);
 			for (const b of strip.querySelectorAll<HTMLButtonElement>('[data-react]')) {
 				b.classList.toggle('on', mine.has(b.dataset.react!));
@@ -722,17 +720,17 @@ export function play(app: HTMLElement) {
 				unmenu();
 			});
 		}
-		const at = app.getBoundingClientRect();
-		let top = e.clientY - at.top + 6;
+		const at = rect(app);
+		let top = e.clientY / scale - at.top + 6;
 		if (more) {
 			// Its right end under the bar's, a little below it.
-			const bar = more.closest('.msg-bar')!.getBoundingClientRect();
-			menu.style.left = `${Math.max(8, bar.right - at.left - 200)}px`;
+			const bar = rect(more.closest('.msg-bar')!);
+			menu.style.left = `${Math.max(8, bar.right - at.left - 245)}px`;
 			top = bar.bottom - at.top + 4;
 			barRow = row;
 			row.classList.add('menu-open');
 			more.setAttribute('aria-expanded', 'true');
-		} else menu.style.left = `${Math.min(e.clientX - at.left, at.width - 210)}px`;
+		} else menu.style.left = `${Math.max(8, Math.min(e.clientX / scale - at.left, at.width - 253))}px`;
 		menu.style.top = `${top}px`;
 		// Pin, or Unpin with its crossed-out pin while it's pinned.
 		if (pinned.has(row)) {
@@ -762,12 +760,13 @@ export function play(app: HTMLElement) {
 			else msgMenu(b.closest<HTMLElement>('.row')!, e, null, b);
 		});
 	app.querySelectorAll<HTMLElement>('.msgs .more-btn').forEach(moreOf);
-	app.querySelectorAll<HTMLElement>('.msgs .placed-view').forEach((v) =>
-		v.addEventListener('contextmenu', (e) => {
-			e.preventDefault();
-			msgMenu(v.closest<HTMLElement>('.row')!, e, v);
-		}),
-	);
+	app.addEventListener('contextmenu', (e) => {
+		const target = e.target as Element;
+		const row = target.closest<HTMLElement>('.msgs .row[data-msg]:not(.deleted)');
+		if (!row || target.closest('input, textarea, [contenteditable], a')) return;
+		e.preventDefault();
+		msgMenu(row, e, target.closest<HTMLElement>('.placed-view'));
+	});
 	document.addEventListener('pointerdown', (e) => {
 		const on = e.target as Element;
 		if (menu && !menu.contains(on) && !on.closest?.('.more-btn')) unmenu();
@@ -782,21 +781,19 @@ export function play(app: HTMLElement) {
 	// (model::header::Fit::cut). Widths are measured to the fraction of a pixel, so a name or
 	// words that fit are never cut.
 	const header = app.querySelector<HTMLElement>('[data-header]')!;
-	const steps = ['fit-effort', 'fit-members', 'fit-icon', 'fit-close', 'fit-chevrons'];
+	const steps = ['fit-members', 'fit-close', 'fit-chevrons'];
 	/** How far past its end the header may run and still fit: a rounding error, not a pixel. */
 	const SLACK = 0.01;
 	/** The least of its name a shortened head keeps while the mode's words can still give
 	 * (model::header::NAME_LEAST). */
 	const NAME_LEAST = 48;
-	const brainChip = header.querySelector<HTMLElement>('.chip.brain')!;
-	const modeChip = header.querySelector<HTMLElement>('.chip.mode')!;
 	const wordsIn = (el: Element | null) => el?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 	const shortened = (el: Element | null) => !!el && el.scrollWidth > el.clientWidth;
 	/** How wide `el`'s words are, to the fraction of a pixel. */
 	const widthOf = (el: HTMLElement) => {
 		const r = document.createRange();
 		r.selectNodeContents(el);
-		return r.getBoundingClientRect().width;
+		return rect(r).width;
 	};
 	/** At most `most` of words `whole` wide, or all of them when that's room enough. */
 	const cap = (el: HTMLElement, whole: number, most: number) => {
@@ -807,15 +804,14 @@ export function play(app: HTMLElement) {
 		else el.removeAttribute('title');
 	};
 	const fitHeader = () => {
-		const modeWords = modeChip.querySelector<HTMLElement>('.mode-words')!;
 		const headBtn = header.querySelector<HTMLElement>(app.classList.contains('in-room') ? '.room-btn' : '.agent-btn')!;
 		const name = headBtn.querySelector<HTMLElement>('.head-name')!;
 		header.classList.remove(...steps, 'fit-mode', 'fit-thread');
 		for (const el of header.querySelectorAll<HTMLElement>('.head-name, .mode-words')) el.style.maxWidth = '';
 		// How far the chips run past the header's end, inside its padding.
 		const over = () => {
-			const end = header.getBoundingClientRect().right - parseFloat(getComputedStyle(header).paddingRight);
-			return header.lastElementChild!.getBoundingClientRect().right - end;
+			const end = rect(header).right - parseFloat(getComputedStyle(header).paddingRight);
+			return rect(header.lastElementChild!).right - end;
 		};
 		for (const step of steps) {
 			if (over() <= SLACK) break;
@@ -831,24 +827,12 @@ export function play(app: HTMLElement) {
 				return most;
 			};
 			let most = shorten();
-			if (over() > SLACK && modeWords.offsetParent) {
-				const words = widthOf(modeWords);
-				const left = Math.max(words - over(), 0);
-				cap(modeWords, words, left);
-				if (left === 0) {
-					header.classList.add('fit-mode');
-					most = shorten();
-				}
-			}
 			if (over() > SLACK) {
 				header.classList.add('fit-thread');
 				most = shorten();
 			}
 			if (over() > SLACK) cap(name, whole, Math.max(most - over(), 0));
 		}
-		const brainWords = brainChip.querySelector('.brain-words');
-		tipIf(brainChip, header.classList.contains('fit-effort'), wordsIn(brainWords));
-		tipIf(modeChip, shortened(modeWords), wordsIn(modeWords));
 		const count = headBtn.querySelector('.room-count');
 		const cut = shortened(name) || (!!count && header.classList.contains('fit-members'));
 		tipIf(headBtn, cut, count ? `${wordsIn(name)} · ${wordsIn(count)}` : wordsIn(name));
@@ -865,16 +849,150 @@ export function play(app: HTMLElement) {
 	// open_room): Juniper's, the Flat group chat and Moss's. Each has its own head, pins and
 	// session, and leaving one closes what's open over it.
 	const headName = header.querySelector<HTMLElement>('.agent-btn .head-name')!;
+	const profiles = new Map<string, {name: string; role: string; instructions: string}>();
+	const displayName = (id: string) => profiles.get(id)?.name ?? id;
+	const activeAgent = () => chat === 'moss' ? 'Moss' : 'Juniper';
+	const workspace = app.querySelector<HTMLElement>('[data-workspace]')!;
+	const spaceFocus = workspace.querySelector<HTMLButtonElement>('[data-space-focus]')!;
+	const handoff = workspace.querySelector<HTMLButtonElement>('[data-handoff]')!;
+	const spaces = new Map<Chat, string>();
+	const browserButton = app.querySelector<HTMLButtonElement>('[data-browser]')!;
+	const expandSpace = (on: boolean) => {
+		workspace.classList.toggle('focus',on);
+		focusCard(spaceFocus,on);
+	};
+	const showSpace = (item?: string, switchingTabs = false) => {
+		if (!switchingTabs) expandSpace(false);
+		workspace.hidden = !item;
+		browserButton.lastChild!.textContent = item === 'Browser' ? 'Hide browser' : 'Open browser';
+		if (!item) {
+			spaces.delete(chat);
+			arrangeDraft();
+			return;
+		}
+		spaces.set(chat, item);
+		if (actaSide && !actaSide.hidden) actaSide.querySelector<HTMLButtonElement>('[data-acta-close]')!.click();
+		for (const el of workspace.querySelectorAll<HTMLElement>('[data-space]')) el.hidden = el.dataset.space !== item;
+		const tracker = item === 'Tracker';
+		workspace.querySelector<HTMLElement>('[data-app-name]')!.hidden = !tracker;
+		workspace.querySelector<HTMLElement>('[data-remote-tabs]')!.hidden = tracker;
+		workspace.querySelector<HTMLElement>('.space-foot')!.hidden = tracker;
+		for (const tab of workspace.querySelectorAll<HTMLButtonElement>('[data-remote]')) {
+			tab.setAttribute('aria-pressed',String(tab.dataset.remote === item));
+		}
+		const who = displayName(activeAgent());
+		const status = workspace.querySelector<HTMLElement>('[data-space-status]')!;
+		const browser = item === 'Browser';
+		const control = (mine: boolean) => {
+			status.textContent = mine ? 'You have control' : browser ? `${who} is browsing` : `${who}'s computer`;
+			handoff.textContent = mine ? browser ? 'Hand back' : 'Give back' : browser ? 'Take over' : 'Take control';
+			handoff.onclick = () => control(!mine);
+		};
+		control(false);
+	};
+	for (const tab of workspace.querySelectorAll<HTMLButtonElement>('[data-remote]')) tab.onclick = () => {
+		if (tab.dataset.remote !== spaces.get(chat)) showSpace(tab.dataset.remote, true);
+	};
+	spaceFocus.onclick = () => expandSpace(!workspace.classList.contains('focus'));
+	workspace.querySelector<HTMLButtonElement>('[data-space-close]')!.onclick = () => showSpace();
+	const toggleRemote = (item: 'Browser' | 'Computer') => showSpace(spaces.get(chat) === item ? undefined : item);
+	browserButton.onclick = () => toggleRemote('Browser');
+	app.querySelector<HTMLButtonElement>('[data-computer]')!.onclick = () => toggleRemote('Computer');
 	const phName = app.querySelector<HTMLElement>('[data-ph-name]')!;
+	const drafts = new Map<Chat, string>();
+	const mail = app.querySelector<HTMLElement>('.msgs.room .draft')!;
+	const desk = app.querySelector<HTMLElement>('[data-draft-desk]')!;
+	const splitDraft = app.querySelector<HTMLButtonElement>('[data-split-draft]')!;
+	const draftLink = app.querySelector<HTMLButtonElement>('[data-open-draft]')!;
+	const focusDraft = desk.querySelector<HTMLButtonElement>('[data-draft-focus]')!;
+	const subject = mail.querySelector<HTMLElement>('[data-field="subject"]')!;
+	const draftOpen = mail.querySelector<HTMLElement>('.draft-open')!;
+	let inline = true;
+	const focusDesk = (on: boolean) => {
+		desk.classList.toggle('focus', on);
+		focusCard(focusDraft, on);
+	};
+	// Move the editor itself. Draft fields and pending Undo still belong to the same card.
+	const arrangeDraft = () => {
+		const wide = workspace.hidden && app.clientWidth >= 841 && app.clientHeight >= 481 && chat === 'flat' && !draftOpen.hidden;
+		const split = wide && !inline;
+		desk.hidden = !split;
+		splitDraft.hidden = !wide || split;
+		draftLink.hidden = !split;
+		draftLink.textContent = subject.textContent || 'Draft email';
+		if (!split) focusDesk(false);
+		if (split !== desk.contains(mail)) {
+			if (split) desk.querySelector('[data-draft-body]')!.append(mail);
+			else draftLink.after(mail);
+		}
+	};
+	splitDraft.onclick = draftLink.onclick = () => {
+		inline = false;
+		arrangeDraft();
+		desk.querySelector('[data-draft-body]')!.scrollTop = 0;
+	};
+	focusDraft.onclick = () => focusDesk(!desk.classList.contains('focus'));
+	desk.querySelector<HTMLButtonElement>('[data-inline-draft]')!.onclick = () => {
+		inline = true;
+		arrangeDraft();
+		splitDraft.scrollIntoView({block:'nearest'});
+	};
+	new ResizeObserver(arrangeDraft).observe(app);
+	new MutationObserver(arrangeDraft).observe(draftOpen, {attributes:true,attributeFilter:['hidden']});
+	subject.addEventListener('input',arrangeDraft);
+	const details = app.querySelector<HTMLElement>('[data-details]')!;
+	const pill = app.querySelector<HTMLButtonElement>('[data-agent-details]')!;
+	const models = modelPicker(app);
+	const permission = app.querySelector<HTMLSelectElement>('.mode select')!;
+	const preferences = new Map<Chat, number>();
+	const slide = (el: HTMLElement, from: string, duration = 230) => {
+		if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+		el.animate([{ translate: from, opacity: 0 }, { translate: '0 0', opacity: 1 }],
+			{ duration, easing: 'cubic-bezier(.2,.7,.3,1)' });
+	};
+	const hideDetails = () => {
+		details.hidden = true;
+		pill.setAttribute('aria-expanded','false');
+	};
+	const placeUnderPill = (list: HTMLElement) => {
+		const box = rect(app), pos = rect(pill);
+		const y = pos.bottom - box.top + 6;
+		list.style.maxHeight = `${box.height - y - 8}px`;
+		list.style.left = `${Math.max(6, Math.min(pos.left - box.left + (pos.width - list.offsetWidth) / 2, box.width - list.offsetWidth - 6))}px`;
+		list.style.top = `${y}px`;
+	};
+	pill.onclick = () => {
+		if (!details.hidden) return hideDetails();
+		details.hidden = false;
+		placeUnderPill(details);
+		pill.setAttribute('aria-expanded','true');
+	};
+	document.addEventListener('pointerdown', e => {
+		if (!pill.contains(e.target as Node) && !details.contains(e.target as Node)) hideDetails();
+	});
+	details.addEventListener('click',hideDetails);
+	details.querySelector<HTMLButtonElement>('[data-show-pins]')!.onclick = () => showPins(true);
 	const openChat = (to: Chat) => {
 		if (to === chat) return;
 		// Live mode ends as another chat opens, its talk left in its own.
 		endLive();
+		if (actaSide && !actaSide.hidden) actaSide.querySelector<HTMLButtonElement>('[data-acta-close]')!.click();
 		if (!pop.hidden) showPins(false);
 		showCard(false);
 		openPlus(false);
 		unreply();
+		if (!recording.hidden) mic?.click();
+		drafts.set(chat, typed.textContent ?? '');
+		typed.textContent = drafts.get(to) ?? '';
+		preferences.set(chat, permission.selectedIndex);
 		chat = to;
+		showSpace(spaces.get(chat));
+		chatPane.scrollTop = 0;
+		slide(chatPane, '0 9px', 180);
+		permission.selectedIndex = preferences.get(chat) ?? 0;
+		models.chat(chat === 'moss' ? 'Moss' : 'Juniper');
+		hideDetails();
+		arrangeDraft();
 		app.classList.toggle('in-room', to === 'flat');
 		app.classList.toggle('in-moss', to === 'moss');
 		if (to === 'moss') {
@@ -882,9 +1000,9 @@ export function play(app: HTMLElement) {
 			setTimeout(() => connectSpool(false), 1200);
 		}
 		const agent = to === 'moss' ? { name: 'Moss', color: 'mint' } : { name: 'Juniper', color: 'sky' };
-		headName.textContent = agent.name;
-		phName.textContent = agent.name;
+		headName.textContent = phName.textContent = displayName(agent.name);
 		head.tint(agent.color);
+		head.character(looks.get(agent.name) ?? agent.name);
 		app.style.setProperty('--tint', `var(--thread-${agent.color})`);
 		drawPins();
 		drawContext();
@@ -895,10 +1013,22 @@ export function play(app: HTMLElement) {
 	// (LOO-445), the last ones still faint until the engine keeps them and then turning to ink;
 	// another click stops it, and the words stay, all kept. With reduced motion they come all at once, with no blur or rise.
 	const mic = app.querySelector<HTMLElement>('[data-mic]');
+	const recording = app.querySelector<HTMLElement>('.recording')!;
+	const pause = recording.querySelector<HTMLButtonElement>('[data-pause]')!;
+	let timer = 0;
+	let seconds = 0;
+	recording.querySelector<HTMLButtonElement>('[data-keep]')!.onclick = () => mic?.click();
+	pause.onclick = () => {
+		pause.textContent = recording.classList.toggle('paused') ? 'Resume' : 'Pause';
+	};
 	const HEARD = "Remind me to stretch after tonight's run";
 	let dictation = 0;
 	/** What this dictation has put in, a span a word, and the space before the first. */
 	let heard: HTMLElement | null = null;
+	recording.querySelector<HTMLButtonElement>('[data-discard]')!.onclick = () => {
+		heard?.remove();
+		mic?.click();
+	};
 	let lead = '';
 	const keepAll = () => {
 		heard?.querySelectorAll('.heard').forEach((w) => w.classList.remove('hearing'));
@@ -921,7 +1051,19 @@ export function play(app: HTMLElement) {
 		mic.classList.toggle('on', on);
 		mic.setAttribute('aria-pressed', String(on));
 		const id = ++dictation;
+		clearInterval(timer);
+		recording.hidden = !on;
 		if (!on) return keepAll();
+		recording.classList.remove('paused');
+		pause.textContent = 'Pause';
+		seconds = 0;
+		const time = recording.querySelector('time')!;
+		time.textContent = '0:00';
+		timer = window.setInterval(() => {
+			if (recording.classList.contains('paused')) return;
+			seconds++;
+			time.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+		}, 1000);
 		const words = HEARD.split(' ');
 		const before = typed.textContent ?? '';
 		lead = before && !/\s$/.test(before) ? ' ' : '';
@@ -934,6 +1076,7 @@ export function play(app: HTMLElement) {
 		void (async () => {
 			for (let i = 1; i <= words.length; i++) {
 				await new Promise((done) => setTimeout(done, i === 1 ? 300 : 170 + Math.random() * 90));
+				while (id === dictation && recording.classList.contains('paused')) await new Promise((done) => setTimeout(done, 150));
 				if (id !== dictation || !heard) return;
 				if (i === 1) typed.append(heard);
 				hear(words.slice(0, i), 2);
@@ -982,6 +1125,28 @@ export function play(app: HTMLElement) {
 	};
 	spoolBtn?.addEventListener('click', () => connectSpool(false));
 
+	// Moss's follow-up command is separate from permission to use the PC.
+	const command = lists.moss.querySelector<HTMLElement>('[data-command-approval]')!;
+	const result = lists.moss.querySelector<HTMLElement>('[data-command-result]')!;
+	const moreWays = command.querySelector<HTMLButtonElement>('[data-allow-more]')!;
+	const always = command.querySelector<HTMLButtonElement>('[data-command-answer="Always allowed"]')!;
+	const ways = (show: boolean) => {
+		always.hidden = !show;
+		moreWays.setAttribute('aria-expanded', String(show));
+	};
+	moreWays.onclick = () => ways(Boolean(always.hidden));
+	document.addEventListener('pointerdown', e => {
+		if (!always.hidden && !(e.target as Element).closest('.allow-split')) ways(false);
+	});
+	for (const choice of command.querySelectorAll<HTMLButtonElement>('[data-command-answer]')) {
+		choice.onclick = () => {
+			ways(false);
+			command.hidden = true;
+			result.textContent = `${choice.dataset.commandAnswer} · ${command.querySelector('code')!.textContent}`;
+			result.hidden = false;
+		};
+	}
+
 	// Loom's access card in Moss's reply, which its fourth step's call waits on (protocol.md,
 	// "Access on a card"). Allow, pressed a moment after it comes or by the visitor, lets the call
 	// go on; it and Ask each time leave one quiet line, and Not now leaves its own and refuses the
@@ -1005,6 +1170,7 @@ export function play(app: HTMLElement) {
 		access.querySelector('[data-access-how]')!.textContent = how;
 		// Not now refuses the call, so its step didn't run.
 		if (!yes) {
+			access.closest('.body')!.querySelector('[data-asks] .step-did')!.textContent = 'Skipped the offline check on Desk PC';
 			for (const ok of access.closest('.body')?.querySelectorAll<HTMLElement>('.step[data-asks] .step-ok') ?? []) {
 				ok.textContent = '✕';
 				ok.classList.add('failed');
@@ -1085,7 +1251,16 @@ export function play(app: HTMLElement) {
 	/** The popover's list, with how many there are on it and on the header's pin, and each
 	 * message's own pin by its corner, there while it's pinned. A message not sent yet has none. */
 	const drawPins = () => {
-		for (const r of pinRows) r.classList.toggle('pinned', pinned.has(r));
+		for (const r of pinRows) {
+			const on = pinned.has(r);
+			r.classList.toggle('pinned', on);
+			const action = r.querySelector<HTMLButtonElement>('[data-pin-reply]');
+			if (action) {
+				action.title = on ? 'Unpin' : 'Pin';
+				action.setAttribute('aria-label', action.title);
+				action.querySelector('svg')!.innerHTML = on ? UNPIN_ICON : r.querySelector('.pin-btn svg')!.innerHTML;
+			}
+		}
 		const shown = pinRows
 			.filter((r) => pinned.has(r) && chatOf(r) === chat && !r.classList.contains('unsent'))
 			.sort((a, b) => pinAt.get(a)! - pinAt.get(b)!);
@@ -1134,8 +1309,8 @@ export function play(app: HTMLElement) {
 	 * centred under the pin, 12px inside the window's edges and no wider than the window less
 	 * those, with its nub on the pin but clear of its rounded corners. */
 	const placePins = () => {
-		const frame = app.getBoundingClientRect();
-		const pin = pinsBtn.getBoundingClientRect();
+		const frame = rect(app);
+		const pin = rect(pinsBtn);
 		const room = app.clientWidth;
 		const margin = 12;
 		const inset = 12 + 11 / Math.SQRT2;
@@ -1185,11 +1360,10 @@ export function play(app: HTMLElement) {
 	 * while it's pinned, and its bar with the reactions, Reply and ⋯, as every other message has. */
 	const wire = (row: HTMLElement) => {
 		pinRows.push(row);
+		reactsOf(row);
 		row.querySelector(':scope > .pin-btn')?.addEventListener('click', () => pin(row, false));
-		row.querySelector('.msg-bar .reply-btn')?.addEventListener('click', () => replyTo(row));
 		const more = row.querySelector<HTMLElement>('.msg-bar .more-btn');
 		if (more) moreOf(more);
-		reactsOf(row);
 	};
 	drawPins();
 	pinsBtn.addEventListener('click', () => showPins(pop.hidden === true));
@@ -1207,8 +1381,7 @@ export function play(app: HTMLElement) {
 		if (pop.hidden) return;
 		const pins = [...pinList.children] as HTMLElement[];
 		const at = lit ? pins.indexOf(lit) : -1;
-		if (e.key === 'Escape') showPins(false);
-		else if (e.key === 'ArrowDown' && pins.length) light(pins[Math.min(at + 1, pins.length - 1)]);
+		if (e.key === 'ArrowDown' && pins.length) light(pins[Math.min(at + 1, pins.length - 1)]);
 		else if (e.key === 'ArrowUp' && pins.length) light(pins[at < 0 ? pins.length - 1 : Math.max(at - 1, 0)]);
 		else if (e.key === 'Enter' && lit) (lit.querySelector('[data-act="jump"]') as HTMLButtonElement).click();
 		else return;
@@ -1228,10 +1401,10 @@ export function play(app: HTMLElement) {
 	/** Where the list beside the menu goes: beside its row, growing up from the row's foot,
 	 * or down from its head where there's no room above, kept inside the window. */
 	const placeSub = (sub: HTMLElement, row: HTMLElement) => {
-		const box = composer.getBoundingClientRect();
-		const frame = app.getBoundingClientRect();
-		const at = row.getBoundingClientRect();
-		const menu = plus.getBoundingClientRect();
+		const box = rect(composer);
+		const frame = rect(app);
+		const at = rect(row);
+		const menu = rect(plus);
 		const w = sub.offsetWidth;
 		const h = sub.offsetHeight;
 		let left = at.right + 4;
@@ -1290,7 +1463,7 @@ export function play(app: HTMLElement) {
 		const row = app.querySelector<HTMLElement>(`[data-agent="${agent}"]`);
 		const p = row?.querySelector<HTMLElement>('.agent-preview');
 		if (p) p.textContent = text;
-		if (row?.classList.contains('tile')) row.title = text ? `${agent} · ${text}` : agent;
+		if (row?.classList.contains('tile')) row.title = text ? `${displayName(agent)} · ${text}` : displayName(agent);
 		threadOf(row?.querySelector('svg[data-thread]') ?? null)?.set(mood);
 	};
 
@@ -1369,9 +1542,9 @@ export function play(app: HTMLElement) {
 	// that opens a chat, its own control, the shade over the chat or Esc closes it again.
 	const bar = app.querySelector<HTMLButtonElement>('[data-bar]')!;
 	const headBar = app.querySelector<HTMLButtonElement>('[data-head-bar]')!;
-	const narrow = matchMedia('(max-width: 860px)');
+	const narrow = matchMedia('(max-width: 1189px)');
 	const phone = matchMedia('(max-width: 560px)');
-	let collapsed = false;
+	let collapsed = true;
 	let overChat = false;
 	const rail = () => {
 		const railed = !overChat && (collapsed || narrow.matches);
@@ -1379,7 +1552,7 @@ export function play(app: HTMLElement) {
 		bar.setAttribute('aria-label', railed ? 'Open the sidebar' : 'Collapse the sidebar');
 	};
 	const drawer = (on: boolean) => {
-		overChat = on && phone.matches;
+		overChat = on && narrow.matches;
 		app.classList.toggle('drawer', overChat);
 		headBar.setAttribute('aria-expanded', String(overChat));
 		rail();
@@ -1389,23 +1562,476 @@ export function play(app: HTMLElement) {
 	for (const row of app.querySelectorAll('[data-room="Flat"], .agent[data-agent="Juniper"], .agent[data-agent="Moss"]')) {
 		row.addEventListener('click', () => drawer(false));
 	}
-	document.addEventListener('keydown', (e) => {
-		if (overChat && e.key === 'Escape') drawer(false);
-	});
 	phone.addEventListener('change', () => drawer(false));
 	bar.addEventListener('click', () => {
 		if (overChat) return drawer(false);
 		collapsed = !app.classList.contains('railed');
-		// Opened in a narrow window, it stays open until it's collapsed again.
-		if (!collapsed && narrow.matches) {
-			app.classList.remove('railed');
-			bar.setAttribute('aria-label', 'Collapse the sidebar');
-			return;
-		}
+		if (!collapsed && narrow.matches) return drawer(true);
 		rail();
 	});
-	narrow.addEventListener('change', rail);
+	narrow.addEventListener('change', () => drawer(false));
 	rail();
+
+	const panel = app.querySelector<HTMLElement>('[data-folio]')!;
+	const settingsNav = panel.querySelector<HTMLElement>('.settings-nav')!;
+	let lastSetting = 'main';
+	const search = panel.querySelector<HTMLInputElement>('[data-settings-search]')!;
+	const filterSettings = () => {
+		const query = search.value.trim().toLowerCase();
+		let found = false;
+		settingsNav.querySelector('.settings-pages')!.classList.toggle('filtering', !!query);
+		for (const tile of settingsNav.querySelectorAll<HTMLElement>('[data-find]')) {
+			const words = `${tile.textContent} ${tile.dataset.find}`.toLowerCase();
+			tile.hidden = !query.split(/\s+/).every(word => words.includes(word));
+			if (!tile.hidden) found = true;
+		}
+		panel.querySelector<HTMLElement>('[data-no-settings]')!.hidden = found;
+	};
+	search.oninput = filterSettings;
+	const sizes = {ui: 100, text: 16};
+	const renderSizes = () => {
+		scale = sizes.ui / 100;
+		app.style.setProperty('--ui-scale', String(scale));
+		app.style.setProperty('--size-reply', `${sizes.text}px`);
+		for (const id of ['ui', 'text'] as const) {
+			for (const value of panel.querySelectorAll<HTMLOutputElement>(`[data-value="${id}"]`)) {
+				value.value = `${sizes[id]}${id==='ui'?'%':' px'}`;
+			}
+			for (const btn of panel.querySelectorAll<HTMLButtonElement>(`[data-size="${id}"]`)) {
+				const next = sizes[id] + Number(btn.dataset.step) * (id==='ui'?5:1);
+				btn.disabled = id==='ui' ? next < 80 || next > 150 : next < 12 || next > 24;
+				btn.onclick = () => {
+					sizes[id] = next;
+					renderSizes();
+				};
+			}
+		}
+		fitHeader();
+	};
+	renderSizes();
+	const notifications = panel.querySelector<HTMLInputElement>('[data-notifications]')!;
+	notifications.onchange = () => {
+		panel.querySelector('[data-notify]')!.textContent = notifications.checked ? 'Notifications on' : 'Notifications off';
+	};
+	const looks = new Map<string, string>();
+	const quiet = panel.querySelector<HTMLButtonElement>('[data-quiet]')!;
+	const mark = quiet.querySelector('path')!;
+	mark.setAttribute('d', loopPath('Pip', 0, false, true));
+	quiet.onclick = () => {
+		const sleep = quiet.getAttribute('aria-pressed') !== 'true';
+		quiet.setAttribute('aria-pressed', String(sleep));
+		mark.setAttribute('d', loopPath('Pip', sleep ? -0.8 : 0, sleep, true));
+	};
+	const updateTheme = () => {
+		for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-look]')) {
+			b.setAttribute('aria-pressed', String(b.dataset.look === (document.documentElement.dataset.theme ?? 'system')));
+		}
+	};
+	const nav = panel.querySelector<HTMLElement>('.edit-nav')!;
+	const more = nav.querySelector<HTMLSelectElement>('[data-edit-more]')!;
+	const compactPage = nav.querySelector<HTMLSelectElement>('[data-edit-page]')!;
+	const tabs = [...nav.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+	const pages = [...tabs.map(b => b.dataset.tab!), ...Array.from(more.options).slice(1).map(o => o.value)];
+	const fields = [...panel.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-field]')];
+	const editorValues = new Map<string, Map<string, string>>();
+	let editing = '';
+	const values = () => editorValues.get(editing)!;
+	// The roster can edit an agent other than the one in the open chat.
+	const editChat = (): Chat | undefined => editing === 'Juniper' ? 'juniper' : editing === 'Moss' ? 'moss' : undefined;
+	const syncComposer = () => {
+		const target = editChat();
+		if (!target) return;
+		const mode = Number(values().get('approval'));
+		if (target === chat) {
+			permission.selectedIndex = mode;
+		} else {
+			preferences.set(target, mode);
+		}
+	};
+	const machine = panel.querySelector<HTMLElement>('[data-machine-body]')!;
+	const removeComputer = panel.querySelector<HTMLButtonElement>('[data-remove-machine]')!;
+	const fieldValue = (field: HTMLInputElement | HTMLSelectElement) =>
+		field instanceof HTMLInputElement ? String(field.checked) : field.value;
+	const refreshEditor = () => {
+		const prefs = values();
+		for (const field of fields) {
+			const value = prefs.get(field.dataset.field!)!;
+			if (field instanceof HTMLInputElement) field.checked = value === 'true';
+			else field.value = value;
+		}
+		machine.hidden = prefs.get('computer') !== 'true';
+		removeComputer.textContent = 'Remove';
+		for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-approval]'))
+			b.setAttribute('aria-pressed', String(b.dataset.approval === prefs.get('approval')));
+		for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-busy]'))
+			b.setAttribute('aria-pressed', String(b.dataset.busy === prefs.get('busy')));
+		panel.querySelector<HTMLElement>('[data-workers]')!.hidden = prefs.get('busy') !== '2';
+	};
+	for (const field of fields) field.onchange = () => {
+		values().set(field.dataset.field!, fieldValue(field));
+		refreshEditor();
+	};
+	for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-busy], [data-approval]')) {
+		b.onclick = () => {
+			if (b.dataset.busy) values().set('busy', b.dataset.busy);
+			if (b.dataset.approval) {
+				values().set('approval', b.dataset.approval);
+				syncComposer();
+			}
+			refreshEditor();
+		};
+	}
+	panel.querySelector<HTMLButtonElement>('[data-reset-machine]')!.onclick = () => {
+		values().set('system', 'Debian');
+		machine.querySelector('details')!.open = false;
+		refreshEditor();
+	};
+	removeComputer.onclick = () => {
+		if (removeComputer.textContent === 'Remove') {
+			removeComputer.textContent = 'Click again to remove';
+			return;
+		}
+		values().set('computer','false');
+		machine.querySelector('details')!.open = false;
+		refreshEditor();
+	};
+	const defaults = new Map(fields.map(f => [f.dataset.field!, fieldValue(f)]));
+	// Scene ids stay fixed even when two profiles have the same display name.
+	const editName = panel.querySelector<HTMLInputElement>('[data-edit-name]')!;
+	const editRole = panel.querySelector<HTMLInputElement>('[data-edit-role]')!;
+	const editInstructions = panel.querySelector<HTMLTextAreaElement>('[data-edit-instructions]')!;
+	const profileActions = panel.querySelector<HTMLElement>('.profile-actions')!;
+	const saveProfile = panel.querySelector<HTMLButtonElement>('[data-profile-save]')!;
+	const profileDrafts = new Map<string, {name: string; role: string; instructions: string}>();
+	const changeProfile = () => {
+		const saved = profiles.get(editing)!;
+		const draft = {name: editName.value, role: editRole.value, instructions: editInstructions.value};
+		const changed = draft.name !== saved.name || draft.role !== saved.role || draft.instructions !== saved.instructions;
+		if (changed) profileDrafts.set(editing, draft);
+		else profileDrafts.delete(editing);
+		profileActions.hidden = !changed;
+		saveProfile.disabled = !draft.name.trim();
+	};
+	for (const input of [editName, editRole, editInstructions]) input.oninput = changeProfile;
+	panel.querySelector<HTMLButtonElement>('[data-profile-cancel]')!.onclick = () => {
+		profileDrafts.delete(editing);
+		panel.hidden = true;
+	};
+	saveProfile.onclick = () => {
+		const draft = profileDrafts.get(editing);
+		if (!draft?.name.trim()) return;
+		const name = draft.name.trim();
+		const role = draft.role.trim();
+		profiles.set(editing, {name, role, instructions: draft.instructions});
+		if (editing === 'Moss') command.querySelector('[data-command-question]')!.textContent = `Let ${name} run this command?`;
+		profileDrafts.delete(editing);
+		const row = sideList.querySelector<HTMLElement>(`[data-agent="${editing}"]`)!;
+		row.dataset.for = role;
+		row.dataset.displayName = name;
+		const label = row.querySelector('.agent-name') ?? row.querySelector('.tile-name, .agent-text')!;
+		label.textContent = name;
+		if (row.classList.contains('tile')) row.title = name;
+		const roster = panel.querySelector<HTMLButtonElement>(`[data-profile="${editing}"]`)!;
+		roster.title = name;
+		roster.setAttribute('aria-label', name);
+		for (const who of app.querySelectorAll(`[data-by="${editing}"] .who`)) who.textContent = name;
+		if (editing === activeAgent()) headName.textContent = phName.textContent = name;
+		panel.hidden = true;
+		fitHeader();
+	};
+	const created = new Map<string, string>();
+	const showPanel = (page: string, name = activeAgent()) => {
+		const previous = panel.hidden ? null : panel.querySelector<HTMLElement>('[data-pane]:not([hidden])');
+		const before = previous?.dataset.pane;
+		panel.hidden = false;
+		panel.querySelector('[data-memory]')!.textContent = name === 'Moss' ? 'Use pnpm for the offline deck app.' : 'Keep Thursday afternoons free.';
+		panel.querySelector('[data-routine]')!.textContent = name === 'Moss' ? 'Check builds at 09:00' : 'Morning plan at 07:30';
+		panel.querySelector('.folio-dialog')!.scrollTop = 0;
+		search.value = '';
+		filterSettings();
+		for (const pane of panel.querySelectorAll<HTMLElement>('[data-pane]')) pane.hidden = pane.dataset.pane !== page;
+		updateTheme();
+		const pane = panel.querySelector<HTMLElement>(`[data-pane="${page}"]`)!;
+		pane.scrollTop = 0;
+		settingsNav.hidden = pages.includes(page) || pane.classList.contains('make-step');
+		if (!settingsNav.hidden) {
+			lastSetting = page === 'spool' ? 'spools' : page;
+			for (const button of settingsNav.querySelectorAll<HTMLElement>('[data-panel]')) {
+				if (button.dataset.panel === lastSetting) button.setAttribute('aria-current','page');
+				else button.removeAttribute('aria-current');
+			}
+		}
+		panel.querySelector('.folio-dialog')!.setAttribute('aria-label', pane.classList.contains('make-step') ? 'New agent' : 'Settings');
+		if (before && page !== before) {
+			const back = page === 'settings' || page === 'pick-brain' || (before === 'agent' && page === 'agents') ||
+				(pages.includes(page) && pages.indexOf(before) > pages.indexOf(page));
+			slide(pane, back ? '-20% 0' : '35% 0');
+		}
+		nav.hidden = !pages.includes(page);
+		panel.style.removeProperty('--tint');
+		profileActions.hidden = true;
+		if (nav.hidden) return;
+		editing = name;
+		models.edit(name, created.get(name));
+		if (!profiles.has(name)) {
+			const row = sideList.querySelector<HTMLElement>(`[data-agent="${name}"]`)!;
+			profiles.set(name, {name, role: row.dataset.for ?? '', instructions: ''});
+		}
+		const profile = profileDrafts.get(name) ?? profiles.get(name)!;
+		editName.value = profile.name;
+		editRole.value = profile.role;
+		editInstructions.value = profile.instructions;
+		changeProfile();
+		if (!editorValues.has(name)) {
+			const prefs = new Map(defaults);
+			prefs.set('approval', '0');
+			prefs.set('busy','2');
+			prefs.set('Secluded', String(name === 'Otto'));
+			editorValues.set(name, prefs);
+		}
+		const target = editChat();
+		if (target) {
+			const mode = target === chat ? permission.selectedIndex : preferences.get(target) ?? 0;
+			values().set('approval', String(mode));
+		}
+		for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.tab === page));
+		more.value = pages.indexOf(page) < tabs.length ? '' : page;
+		compactPage.value = page;
+		pane.scrollTop = 0;
+		machine.querySelector('details')!.open = false;
+		refreshEditor();
+		const row = app.querySelector<SVGSVGElement>(`.side [data-agent="${name}"] svg[data-loop]`)!;
+		panel.style.setProperty('--tint', `var(--thread-${row.dataset.color})`);
+		panel.querySelector('[data-profile-name]')!.textContent = displayName(name);
+		const avatar = panel.querySelector('[data-edit-face]')!;
+		const drawAvatar = () => {
+			const face = row.cloneNode(true) as SVGSVGElement;
+			face.setAttribute('width','26');
+			face.setAttribute('height','26');
+			face.querySelector('path')!.setAttribute('d', loopPath(looks.get(name) ?? row.dataset.loop!,0,false));
+			avatar.replaceChildren(face);
+		};
+		drawAvatar();
+		const example = pane.querySelector('[data-example]');
+		if (example) example.textContent = ({skills:'No skills', files:'No files', connections:name === 'Moss' ? 'T3 Code' : 'Acta', activity:'No recent activity'} as Record<string,string>)[page];
+		if (page !== 'agent') return;
+		const preview = row.cloneNode(true) as SVGSVGElement;
+		const draw = (character: string) => {
+			preview.querySelector('path')!.setAttribute('d',loopPath(character,0,false,true));
+			preview.setAttribute('viewBox','-55 -50 110 100');
+			const note = pane.querySelector<HTMLElement>('[data-face-note]')!;
+			note.hidden = !looks.has(name);
+			note.textContent = `${character} in this demo only`;
+		};
+		draw(looks.get(name) ?? row.dataset.loop!);
+		panel.querySelector('[data-portrait]')!.replaceChildren(preview);
+		const choices = panel.querySelector('[data-characters]')!;
+		choices.replaceChildren(...characters.map((character) => {
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.title = character;
+			button.setAttribute('aria-label', character);
+			button.setAttribute('aria-pressed', String(row.dataset.loop === character));
+			const svg = row.cloneNode(true) as SVGSVGElement;
+			svg.setAttribute('width','38');
+			svg.setAttribute('height','34');
+			svg.querySelector('path')!.setAttribute('d', loopPath(character,0,false));
+			button.append(svg);
+			button.onclick = () => {
+				looks.set(name, character);
+				draw(character);
+				drawAvatar();
+				threadOf(row)?.character(character);
+				threadOf(panel.querySelector(`[data-profile="${name}"] svg`))?.character(character);
+				if (name === activeAgent()) head.character(character);
+				for (const item of choices.children) item.setAttribute('aria-pressed',String(item === button));
+			};
+			return button;
+		}));
+	};
+	for (const tab of tabs) tab.onclick = () => showPanel(tab.dataset.tab!, editing);
+	more.onchange = () => showPanel(more.value, editing);
+	compactPage.onchange = () => showPanel(compactPage.value, editing);
+	for (const b of app.querySelectorAll<HTMLButtonElement>('[data-panel]')) b.onclick = () => {
+		if (b.matches('.gear')) showPanel(lastSetting);
+		else if (b.matches('[data-pane]:not([data-pane=all]) > [data-panel=settings]')) showPanel('all');
+		else showPanel(b.dataset.panel!);
+	};
+	for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-spool]')) {
+		const access = new Set([b.dataset.spool === 'Gmail' ? 'Biscuit' : b.dataset.spool === 'Acta' ? 'Juniper' : 'Moss']);
+		b.onclick = () => {
+			showPanel('spool');
+			panel.querySelector('[data-spool-title]')!.textContent = b.dataset.spool!;
+			for (const input of panel.querySelectorAll<HTMLInputElement>('[data-access]')) {
+				const name = input.dataset.access!;
+				input.checked = access.has(name);
+				input.onchange = () => input.checked ? access.add(name) : access.delete(name);
+			}
+		};
+	}
+	for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-profile]')) b.onclick = () => showPanel('agent', b.dataset.profile);
+	const making = panel.querySelector<HTMLFormElement>('[data-pane="name-agent"]')!;
+	const newName = making.querySelector('input')!;
+	let brain = 'Claude';
+	const drawNew = () => {
+		making.querySelector('[data-new-face] path')!.setAttribute('d', loopPath(automaticFace(newName.value.trim()), 0, false, true));
+		making.querySelector<HTMLButtonElement>('[type=submit]')!.disabled = !newName.value.trim();
+	};
+	const nameAgent = () => {
+		showPanel('name-agent');
+		making.style.setProperty('--tint', brain === 'Claude' ? 'var(--thread-periwinkle)' : 'var(--thread-apricot)');
+		making.querySelector('small')!.textContent = brain === 'Claude' ? '2 of 2' : '3 of 3';
+		drawNew();
+		newName.focus({preventScroll: true});
+		newName.select();
+	};
+	newName.oninput = drawNew;
+	for (const b of app.querySelectorAll<HTMLButtonElement>('[data-new-agent]')) b.onclick = () => {
+		if (playing) still();
+		drawer(false);
+		newName.value = characters.find(c => ![...sideList.querySelectorAll<HTMLElement>('[data-agent]')].some(row => displayName(row.dataset.agent!) === c)) ?? '';
+		showPanel('pick-brain');
+	};
+	for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-program]')) b.onclick = () => {
+		brain = b.dataset.program!;
+		if (brain === 'Codex') showPanel('sign-in-brain');
+		else nameAgent();
+	};
+	panel.querySelector<HTMLButtonElement>('[data-skip-sign-in]')!.onclick = nameAgent;
+	making.onsubmit = e => {
+		e.preventDefault();
+		const name = newName.value.trim();
+		if (!name) return;
+		const id = `new-${created.size}`;
+		created.set(id, brain);
+		profiles.set(id, {name, role: '', instructions: ''});
+		const row = tpl('demo-new-row');
+		row.dataset.agent = id;
+		row.dataset.displayName = name;
+		row.querySelector('.agent-name')!.textContent = name;
+		const svg = row.querySelector('svg')!;
+		svg.dataset.loop = automaticFace(name);
+		svg.dataset.color = brain === 'Claude' ? 'periwinkle' : 'apricot';
+		const entry = document.createElement('button');
+		entry.type = 'button';
+		entry.dataset.profile = id;
+		entry.title = name;
+		entry.setAttribute('aria-label', name);
+		entry.append(svg.cloneNode(true));
+		panel.querySelector('.roster > div')!.append(entry);
+		row.onclick = entry.onclick = () => { drawer(false); showPanel('agent', id); };
+		folderHead.before(row);
+		threadsIn(row);
+		threadsIn(entry);
+		settingsNav.querySelector<HTMLElement>('[data-panel=agents]')!.dataset.find += ` ${name}`;
+		panel.querySelector<HTMLElement>('[data-pane=settings] [data-panel=agents] small')!.textContent = String(panel.querySelectorAll('[data-profile]').length);
+		showPanel('agent', id);
+	};
+	const agentMenu = (row: HTMLElement, e?: MouseEvent) => {
+		unmenu();
+		const name = row.dataset.agent!;
+		const scene = name === 'Juniper' || name === 'Moss';
+		if (scene) openChat(name === 'Moss' ? 'moss' : 'juniper');
+		const card = tpl('demo-agent-menu');
+		menu = card;
+		const action = (key: string) => card.querySelector<HTMLButtonElement>(`[data-agent-act="${key}"]`)!;
+		const title = (key: string, label: string) => (action(key).querySelector('span')!.textContent = label);
+		title('edit', `Edit ${displayName(name)}`);
+		action('pins').disabled = !scene;
+		card.querySelector('small')!.textContent = scene ? String(pinRows.filter(r => chatOf(r) === chat && pinned.has(r)).length) : '';
+		action('browser').disabled = !scene;
+		if (scene && spaces.get(chat) === 'Browser') title('browser', 'Hide browser');
+		if (row.hasAttribute('data-muted')) title('mute','Unmute sounds');
+		const tiles = sideList.querySelector('.pins')!;
+		const top = tiles.contains(row);
+		if (top) title('pin','Unpin');
+		action('folder').disabled = top;
+		card.addEventListener('click', ev => {
+			const key = (ev.target as Element).closest<HTMLElement>('[data-agent-act]')?.dataset.agentAct;
+			if (!key) return;
+			unmenu();
+			if (key === 'edit') showPanel('agent', name);
+			if (key === 'browser') { drawer(false); toggleRemote('Browser'); }
+			if (key === 'pins') { drawer(false); showPins(true); }
+			if (key === 'mute') row.toggleAttribute('data-muted');
+			if (key === 'pin') {
+				if (top) sideList.querySelector('.side-line')!.after(row);
+				else tiles.append(row);
+				row.removeAttribute('data-folder');
+				row.classList.toggle('tile', !top);
+				row.classList.toggle('agent', top);
+				const text = row.querySelector('.tile-name, .agent-text')!;
+				text.className = top ? 'agent-text' : 'tile-name';
+			}
+			if (key === 'folder') {
+				if (row.toggleAttribute('data-folder')) folderHead.after(row);
+				else folderHead.before(row);
+			}
+			if (key === 'more') showPanel('agent',name);
+		});
+		const box = rect(app);
+		app.append(card);
+		if (!e) return placeUnderPill(card);
+		card.style.left = `${Math.max(8, Math.min(rect(sideList).right - box.left - 2, box.width - card.offsetWidth - 8))}px`;
+		card.style.top = `${Math.max(8, Math.min(e.clientY / scale - box.top - 21, box.height - card.offsetHeight - 8))}px`;
+	};
+	details.querySelector<HTMLButtonElement>('[data-show-agent-menu]')!.onclick = () =>
+		agentMenu(sideList.querySelector<HTMLElement>(`[data-agent="${activeAgent()}"]`)!);
+	sideList.addEventListener('contextmenu', (e) => {
+		const row = (e.target as Element).closest<HTMLElement>('[data-agent]');
+		if (!row) return;
+		e.preventDefault();
+		agentMenu(row, e);
+	});
+	for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-look]')) b.onclick = () => {
+		document.querySelector<HTMLButtonElement>(`[data-theme-pick="${b.dataset.look}"]`)?.click();
+		updateTheme();
+	};
+	for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-font]')) b.onclick = () => {
+		const code = b.dataset.font === 'Code';
+		const family = b.textContent === 'System' ? (code ? 'monospace' : 'system-ui') : '';
+		app.style.setProperty(code ? '--mono' : 'font-family',family);
+		for (const other of b.parentElement!.querySelectorAll('button')) other.setAttribute('aria-pressed',String(other === b));
+	};
+	const emojiVisible = panel.querySelector<HTMLInputElement>('[data-emoji-visible]')!;
+	emojiVisible.onchange = () => { app.querySelector<HTMLElement>('[data-composer-emoji]')!.hidden = !emojiVisible.checked; };
+	const styles = panel.querySelectorAll<HTMLButtonElement>('[data-bubbles]');
+	for (const b of styles) b.onclick = () => {
+		app.classList.toggle('bubbles',b.dataset.bubbles === 'true');
+		for (const label of panel.querySelectorAll('[data-chat-style]')) label.textContent = b.dataset.bubbles === 'true' ? 'Bubbles' : 'Plain replies';
+		for (const other of styles) other.setAttribute('aria-pressed', String(b === other));
+	};
+	panel.querySelector<HTMLButtonElement>('[data-try]')!.onclick = () => {
+		panel.hidden = true;
+		drawer(false);
+		if (!mic?.classList.contains('on')) mic?.click();
+	};
+	panel.addEventListener('click', (event) => {
+		if (event.target === panel || (event.target as Element).closest('[data-dismiss]')) panel.hidden = true;
+	});
+	document.addEventListener('keydown', (e) => {
+		if (e.key !== 'Escape' || e.defaultPrevented || app.querySelector('.keys-scrim:not([hidden])')) return;
+		// Close only the top layer. A focused card keeps its layout under a menu.
+		const cardMenu = actaSide?.querySelector<HTMLButtonElement>('[aria-expanded=true]');
+		if (menu) unmenu();
+		else if (!always.hidden) { ways(false); moreWays.focus({preventScroll:true}); }
+		else if (!panel.hidden && (!making.hidden || panel.querySelector('[data-pane=sign-in-brain]:not([hidden])'))) showPanel('pick-brain');
+		else if (!panel.hidden) panel.hidden = true;
+		else if (!details.hidden) hideDetails();
+		else if (!pop.hidden) showPins(false);
+		else if (!card.hidden) showCard(false);
+		else if (!plus.hidden) openPlus(false);
+		else if (overChat) drawer(false);
+		else if (cardMenu) cardMenu.click();
+		else if (workspace.classList.contains('focus') && !workspace.hidden) expandSpace(false);
+		else if (!workspace.hidden) showSpace();
+		else if (desk.classList.contains('focus')) focusDesk(false);
+		else if (actaSide?.classList.contains('focus')) actaSide.querySelector<HTMLButtonElement>('[data-focus]')!.click();
+		else if (!desk.hidden) desk.querySelector<HTMLButtonElement>('[data-inline-draft]')!.click();
+		else if (actaSide && !actaSide.hidden) actaSide.querySelector<HTMLButtonElement>('[data-acta-close]')!.click();
+		else return;
+		e.preventDefault();
+	});
 
 	// The scenes: in each chat, the person's message and the reply, who answers it, and the
 	// sidebar's thread that works while it does; in Moss's, its T3 thread's card.
@@ -1480,7 +2106,11 @@ export function play(app: HTMLElement) {
 		});
 		for (const step of at.querySelectorAll<HTMLElement>('.step')) {
 			const call = step.querySelector<HTMLElement>('.step-call')!;
-			step.querySelector('.step-line')!.addEventListener('click', () => (call.hidden = !call.hidden));
+			const button = step.querySelector<HTMLButtonElement>('.step-line')!;
+			button.addEventListener('click', () => {
+				call.hidden = !call.hidden;
+				button.setAttribute('aria-expanded', String(!call.hidden));
+			});
 		}
 	}
 	/** Moss's T3 thread as its card shows it: Working, with the minutes it has run and the step
@@ -1519,6 +2149,7 @@ export function play(app: HTMLElement) {
 		if (s.t3) {
 			s.t3.hidden = false;
 			t3(s.t3, T3_STEPS.length);
+			command.hidden = !result.hidden;
 		}
 	};
 
@@ -1623,6 +2254,7 @@ export function play(app: HTMLElement) {
 			}
 			await wait(1500, id);
 			t3(s.t3, T3_STEPS.length);
+			command.hidden = !result.hidden;
 		}
 	}
 
@@ -1672,16 +2304,10 @@ export function play(app: HTMLElement) {
 
 	// Live mode (docs/voice.md, "Live mode"; desktop/src/model/live.rs), from the composer's voice mode, in an
 	// agent's chat: its view in the chat's place, its head in the header's, and a talk on a clock
-	// of its own, which stops off screen and in a hidden tab. You ask, a word at a time, the thread
-	// moving lightly in grey by a mic's level; quiet for 0.8 s sends it, and the agent thinks for a
-	// second, nearly still; then it answers, its words lit in ink as they're said and the thread
-	// waving in ink by the speech's level, each syllable its own; then it listens again. With
-	// reduced motion the thread lies still and the words come whole. End brings the chat back
-	// with the talk in it.
+	// of its own, which stops off screen and in a hidden tab. End leaves the talk in the chat.
 	const liveView = app.querySelector<HTMLElement>('[data-live]')!;
 	const liveHead = app.querySelector<HTMLElement>('[data-live-head]')!;
-	const canvas = liveView.querySelector<HTMLCanvasElement>('[data-live-wave]')!;
-	const pen = canvas.getContext('2d');
+	const portrait = liveView.querySelector<SVGPathElement>('[data-live-loop] path')!;
 	const liveWords = liveView.querySelector<HTMLElement>('[data-live-words]')!;
 	const liveState = liveHead.querySelector<HTMLElement>('[data-live-state]')!;
 	const liveTime = liveHead.querySelector<HTMLElement>('[data-live-time]')!;
@@ -1695,18 +2321,10 @@ export function play(app: HTMLElement) {
 	let last = 0;
 	let raf = 0;
 	let level = 0;
-	let inked = 0;
 	let muted = false;
 	let liveSeen = false;
 	let drawnWords = '';
 	let drawnState = '';
-	let ink: [number, number, number] = [0, 0, 0];
-	let quiet: [number, number, number] = [128, 128, 128];
-	const readInk = () => {
-		const css = getComputedStyle(app);
-		ink = rgbOf(css.getPropertyValue('--ink'));
-		quiet = rgbOf(css.getPropertyValue('--ink-3'));
-	};
 	const talkOf = (c: 'juniper' | 'moss'): Talk => {
 		const t = LIVE_TALKS[c];
 		const you = spoken(t.ask.split(' '), 900, 1.15);
@@ -1748,37 +2366,10 @@ export function play(app: HTMLElement) {
 			}),
 		);
 	};
-	/** The thread across the view, held at both ends between its insets: y(u, t) = A · H · sin(πu) ·
-	 * (0.6 sin 2π(1.5u − 0.9t) + 0.4 sin 2π(2.5u + 0.6t)), H about 18% of the view's height. */
-	const drawWave = (t: number) => {
-		if (!pen) return;
-		const ratio = devicePixelRatio || 1;
-		const w = canvas.clientWidth;
-		const h = canvas.clientHeight;
-		if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
-			canvas.width = Math.round(w * ratio);
-			canvas.height = Math.round(h * ratio);
-		}
-		pen.setTransform(ratio, 0, 0, ratio, 0, 0);
-		pen.clearRect(0, 0, w, h);
-		const inset = w < 480 ? 20 : 48;
-		const span = w - 2 * inset;
-		if (span <= 0) return;
-		const amp = Math.min(stillLive.matches ? 0 : level * 0.18 * liveView.clientHeight, h / 2 - 2);
-		const steps = Math.max(64, Math.round(span / 3));
-		pen.beginPath();
-		for (let i = 0; i <= steps; i++) {
-			const u = i / steps;
-			const y = amp * Math.sin(Math.PI * u) * (0.6 * Math.sin(2 * Math.PI * (1.5 * u - 0.9 * t)) + 0.4 * Math.sin(2 * Math.PI * (2.5 * u + 0.6 * t)));
-			if (i) pen.lineTo(inset + u * span, h / 2 - y);
-			else pen.moveTo(inset, h / 2);
-		}
-		const [r, g, b] = quiet.map((q, i) => Math.round(q + (ink[i] - q) * inked));
-		pen.strokeStyle = `rgb(${r} ${g} ${b})`;
-		pen.lineWidth = 1.5;
-		pen.lineCap = 'round';
-		pen.lineJoin = 'round';
-		pen.stroke();
+	const drawPortrait = (t: number) => {
+		const beat = stillLive.matches || muted ? 0 : Math.sin(t * (drawnState === 'Speaking' ? 7 : 2.9)) * (0.28 + level);
+		portrait.setAttribute('d',loopPath(head.svg.dataset.loop!,beat,!stillLive.matches && t % 5.1 > 4.97,true));
+		portrait.style.stroke = muted ? 'var(--ink-3)' : 'var(--tint)';
 	};
 	/** What the thread follows at `e`: the speech's level while the agent speaks, half the mic's
 	 * while you talk, nearly nothing while it thinks or listens to a quiet room, and nothing muted. */
@@ -1803,15 +2394,12 @@ export function play(app: HTMLElement) {
 		const state = stateAt(talk, clock);
 		const target = targetAt(talk, clock, state);
 		level += (target - level) * (1 - Math.exp(-dt / (target > level ? LIVE_RISE : LIVE_FALL)));
-		const toInk = state === 'Speaking' ? 1 : 0;
-		inked = stillLive.matches ? toInk : inked + (toInk - inked) * (1 - Math.exp(-dt / 0.2));
 		if (state !== drawnState) {
 			drawnState = state;
 			liveState.textContent = state;
-			if (stillLive.matches) drawWave(0);
 		}
 		drawWords(talk, clock);
-		if (!stillLive.matches) drawWave(clock / 1000);
+		drawPortrait(clock / 1000);
 		const run = Math.floor((Date.now() - living.began) / 1000);
 		liveTime.textContent = `${Math.floor(run / 60)}:${String(run % 60).padStart(2, '0')}`;
 		raf = requestAnimationFrame(frame);
@@ -1824,19 +2412,8 @@ export function play(app: HTMLElement) {
 		kickLive();
 	}).observe(app);
 	document.addEventListener('visibilitychange', kickLive);
-	new ResizeObserver(() => {
-		if (living) drawWave(clock / 1000);
-	}).observe(canvas);
-	// The theme changes the ink, and the thread with it.
-	const redraw = () => {
-		readInk();
-		if (living) drawWave(clock / 1000);
-	};
-	matchMedia('(prefers-color-scheme: dark)').addEventListener('change', redraw);
-	new MutationObserver(redraw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 	stillLive.addEventListener('change', () => {
 		drawnWords = '';
-		redraw();
 	});
 
 	mainBtn.addEventListener('click', () => {
@@ -1851,18 +2428,16 @@ export function play(app: HTMLElement) {
 		clock = 0;
 		last = 0;
 		level = 0;
-		inked = 0;
 		muted = false;
 		drawnWords = '';
 		drawnState = '';
 		muteBtn.setAttribute('aria-pressed', 'false');
 		liveWords.replaceChildren();
-		liveHead.querySelector('[data-live-name]')!.textContent = LIVE_TALKS[chat].name;
+		liveHead.querySelector('[data-live-name]')!.textContent = displayName(LIVE_TALKS[chat].name);
 		liveState.textContent = 'Listening';
 		liveTime.textContent = '0:00';
 		app.classList.add('living');
-		readInk();
-		drawWave(0);
+		drawPortrait(0);
 		kickLive();
 	});
 	textBtn.addEventListener('click', () => {
@@ -1900,7 +2475,7 @@ export function play(app: HTMLElement) {
 			you.querySelector('.bubble')!.textContent = t.ask;
 			const reply = tpl('demo-live-reply');
 			reply.dataset.by = t.name;
-			reply.querySelector('.who')!.textContent = t.name;
+			reply.querySelector('.who')!.textContent = displayName(t.name);
 			reply.querySelector('.said p')!.textContent = t.reply.join(' ');
 			reply.querySelector('svg[data-thread]')!.setAttribute('data-color', t.color);
 			list.append(you, reply);
@@ -1930,7 +2505,30 @@ export function play(app: HTMLElement) {
 	const drawView = (el: HTMLElement) => {
 		const live = lives.get(el);
 		const view = JSON.parse(el.dataset.weft!);
-		weft.render(live ? { ...view, live } : view, el, { accent: el.dataset.accent, sound: false, live: live && { act: (command) => liveAct(el, command) } });
+		weft.render(live ? { ...view, live } : view, el, {
+			accent: el.dataset.accent, sound: false, reply: el.classList.contains('placed-view'),
+			live: live && { act: (command) => liveAct(el, command) },
+			onPress: el.hasAttribute('data-booking') ? (press) => {
+				if (!press.submit) return;
+				// The demo has no instance. Keep the answer in this chat, not a real booking.
+				const errors: Record<string, string> = {};
+				const fields = el.querySelectorAll<HTMLInputElement>('input[name="Name"], input[name="Date"]');
+				for (const field of fields) {
+					if (!field.value.trim()) errors[field.closest<HTMLElement>('[data-weft]')!.dataset.weft!] = `Enter a ${field.name.toLowerCase()}`;
+				}
+				if (Object.keys(errors).length) return weft.invalid(el, errors);
+				type Part = { t: string; c?: Part[]; disabled?: boolean; press?: { submit?: boolean } };
+				const lock = (part: Part) => {
+					if (part.press?.submit) {
+						Object.assign(part, { t: 'text', press: undefined, s: { fg: '@ink-2', size: 13 }, runs: [{ text: 'Sent to Juniper' }] });
+					} else if (['input', 'select', 'toggle'].includes(part.t)) part.disabled = true;
+					part.c?.forEach(lock);
+				};
+				lock(view.tree);
+				el.dataset.weft = JSON.stringify(view);
+				drawView(el);
+			} : undefined,
+		});
 	};
 	const liveAct = (el: HTMLElement, command: string) => {
 		const l = lives.get(el);
@@ -1964,7 +2562,19 @@ export function play(app: HTMLElement) {
 	keysIn(app, {
 		words: wordsOf,
 		who: whoOf,
+		current: row => chatOf(row) === chat,
+		panel: (page, agent) => showPanel(page === 'settings' ? lastSetting : page, agent),
+		savedApp: () => {
+			panel.hidden = true;
+			if (chat === 'flat') inline = true;
+			showSpace('Tracker');
+			arrangeDraft();
+		},
+		pause: () => { if (playing) still(); },
 		open: (row) => {
+			panel.hidden = true;
+			if (desk.classList.contains('focus')) focusDesk(false);
+			if (actaSide?.classList.contains('focus')) actaSide.querySelector<HTMLButtonElement>('[data-focus]')!.click();
 			const to = chatOf(row);
 			const sel = to === 'flat' ? '[data-room="Flat"]' : `.agent[data-agent="${to === 'moss' ? 'Moss' : 'Juniper'}"]`;
 			app.querySelector<HTMLElement>(sel)?.click();

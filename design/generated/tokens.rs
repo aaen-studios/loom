@@ -10,15 +10,15 @@ pub mod size {
     pub const CAPTION: f32 = 12.0;
     pub const SMALL: f32 = 12.5;
     pub const BODY: f32 = 14.0;
-    pub const REPLY: f32 = 14.0;
-    pub const COMPOSER: f32 = 15.0;
+    pub const REPLY: f32 = 16.0;
+    pub const COMPOSER: f32 = 16.0;
     pub const HEADING: f32 = 22.0;
     pub const HERO: f32 = 30.0;
 }
 
 pub mod line {
     pub const BODY: f32 = 1.55;
-    pub const REPLY: f32 = 1.65;
+    pub const REPLY: f32 = 1.6;
 }
 
 pub mod weight {
@@ -34,33 +34,33 @@ pub mod space {
     pub const L: f32 = 16.0;
     pub const XL: f32 = 24.0;
     pub const XXL: f32 = 32.0;
-    pub const COLUMN: f32 = 740.0;
-    pub const COLUMN_WIDE: f32 = 980.0;
+    pub const COLUMN: f32 = 700.0;
+    pub const COLUMN_WIDE: f32 = 880.0;
 }
 
 pub mod radius {
     pub const WINDOW: f32 = 10.0;
-    pub const INPUT: f32 = 8.0;
-    pub const ROW: f32 = 6.0;
-    pub const CHIP: f32 = 6.0;
-    pub const BUTTON: f32 = 8.0;
-    pub const CARD: f32 = 10.0;
-    pub const BUBBLE: f32 = 14.0;
+    pub const INPUT: f32 = 11.0;
+    pub const ROW: f32 = 10.0;
+    pub const CHIP: f32 = 10.0;
+    pub const BUTTON: f32 = 12.0;
+    pub const CARD: f32 = 17.0;
+    pub const BUBBLE: f32 = 18.0;
     pub const BUBBLE_JOINED: f32 = 5.0;
-    pub const COMPOSER: f32 = 16.0;
+    pub const COMPOSER: f32 = 24.0;
 }
 
 pub mod layout {
     pub const SIDEBAR: f32 = 260.0;
-    pub const RAIL: f32 = 56.0;
-    pub const TITLEBAR: f32 = 48.0;
+    pub const RAIL: f32 = 88.0;
+    pub const TITLEBAR: f32 = 80.0;
     pub const SETTINGS: f32 = 600.0;
     pub const PAGE: f32 = 520.0;
-    pub const NAV: f32 = 210.0;
-    pub const POPUP_W: f32 = 1280.0;
-    pub const POPUP_H: f32 = 900.0;
-    pub const POPUP_LEAST_W: f32 = 900.0;
-    pub const POPUP_LEAST_H: f32 = 640.0;
+    pub const NAV: f32 = 206.0;
+    pub const POPUP_W: f32 = 856.0;
+    pub const POPUP_H: f32 = 624.0;
+    pub const POPUP_LEAST_W: f32 = 700.0;
+    pub const POPUP_LEAST_H: f32 = 480.0;
     pub const LIST: f32 = 300.0;
     pub const LIST_LEAST: f32 = 220.0;
     pub const DETAIL_LEAST: f32 = 380.0;
@@ -85,7 +85,7 @@ pub mod control {
     pub const CHIP: f32 = 28.0;
     pub const ICON: f32 = 28.0;
     pub const ICON_SMALL: f32 = 26.0;
-    pub const ICON_COMPOSER: f32 = 32.0;
+    pub const ICON_COMPOSER: f32 = 38.0;
     pub const CONTEXT_RING: f32 = 14.0;
     pub const CONTEXT_BUTTON: f32 = 26.0;
     pub const ICON_LARGE: f32 = 34.0;

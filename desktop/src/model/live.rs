@@ -306,15 +306,6 @@ impl Live {
     }
 }
 
-/// Where the thread is at `u` (0 to 1 across) at `t` seconds, as a share of how far it
-/// can swing: two waves, the ends held still.
-pub fn wave(u: f32, t: f32) -> f32 {
-    use std::f32::consts::PI;
-    let held = (PI * u).sin();
-    held * (0.6 * (2.0 * PI * (1.5 * u - 0.9 * t)).sin()
-        + 0.4 * (2.0 * PI * (2.5 * u + 0.6 * t)).sin())
-}
-
 /// Fake frames for the perf build (`LOOM_LIVE=speaking` or `listening`), with levels and
 /// words made up, so the view can be looked at with no mic or service.
 pub fn sample(state: &str, agent: &str, name: &str, conversation: &str) -> Vec<Value> {
@@ -432,13 +423,5 @@ mod tests {
             json!({"t": "core.live", "state": "no_engine", "kind": "speech", "why": "Set up speech"}),
         );
         assert!(!l.on && l.open_page == Some(("speech".into(), "Set up speech".into())));
-    }
-
-    #[test]
-    fn the_thread_is_held_at_both_ends() {
-        for t in [0.0, 0.3, 1.7] {
-            assert!(wave(0.0, t).abs() < 1e-5 && wave(1.0, t).abs() < 1e-5);
-        }
-        assert!(wave(0.3, 0.1).abs() > 0.01);
     }
 }

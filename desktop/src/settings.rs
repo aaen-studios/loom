@@ -2,7 +2,7 @@
 //! and putting a change into effect at once.
 
 use super::*;
-use crate::prefs::{SoundMode, CUES};
+use crate::prefs::{SoundMode, CHAT_PX, CUES, UI_PERCENT};
 
 /// One of the person's pages in the popup: its id, icon, name and screen.
 pub(super) type Page = (&'static str, Ico, &'static str, Screen);
@@ -10,6 +10,23 @@ pub(super) type Page = (&'static str, Ico, &'static str, Screen);
 /// The person's pages in the popup, under their headings.
 pub(super) fn settings_groups() -> Vec<(Option<&'static str>, Vec<Page>)> {
     vec![
+        (
+            None,
+            vec![
+                (
+                    "pop-quick",
+                    Ico::SlidersHorizontal,
+                    "Quick settings",
+                    Screen::QuickSettings,
+                ),
+                (
+                    "pop-main",
+                    Ico::Settings,
+                    "Main settings",
+                    Screen::MainSettings,
+                ),
+            ],
+        ),
         (
             Some("You"),
             vec![
@@ -29,7 +46,7 @@ pub(super) fn settings_groups() -> Vec<(Option<&'static str>, Vec<Page>)> {
                 (
                     "pop-app",
                     Ico::Bell,
-                    "App & notifications",
+                    "Notifications and sounds",
                     Screen::AppPrefs,
                 ),
                 ("pop-voice", Ico::Mic, "Voice", Screen::Voice),
@@ -38,6 +55,7 @@ pub(super) fn settings_groups() -> Vec<(Option<&'static str>, Vec<Page>)> {
         (
             Some("Agents"),
             vec![
+                ("pop-agents", Ico::Users, "Agents", Screen::Agents),
                 (
                     "pop-defaults",
                     Ico::SlidersHorizontal,
@@ -92,14 +110,13 @@ pub(super) fn page_words(screen: Screen) -> &'static str {
             "profile you name instructions what agents know proposals proposed notes memory remember keep drop import openbot grok bring over"
         }
         Screen::Appearance => {
-            "theme dark light mode system colours colors text size font fonts geist code monospace bigger smaller emoji emojis custom upload skin tone animated gif emoticons smiley twemoji"
+            "theme app icon dark light mode system colours colors interface size zoom chat text font fonts geist code monospace emoji emojis custom upload skin tone animated gif emoticons smiley twemoji"
         }
         Screen::ChatPrefs => {
             "tool calls tools hidden folded thoughts thinking context ring compacted compaction fresh session send enter ctrl composer replies messages bubbles plain style vibrant colour color search sidebar find width wide narrow comfortable full column suggest suggestion next message tab"
         }
-        Screen::AppPrefs => {
-            "start login startup tray close background awake sleep notifications sound sounds volume cues quiet hours dictation preview updates version restart whats new release notes changelog"
-        }
+        Screen::MainSettings => "general system interface size scale zoom chat text font display bigger smaller theme start login startup tray close background awake sleep updates version restart whats new release notes changelog about",
+        Screen::AppPrefs => "app notifications sounds volume cues quiet hours dictation preview",
         Screen::Programs => "brains models agent programs claude code codex gemini opencode acp registry install tokens limits share",
         Screen::Defaults => {
             "defaults every agent brain backup model effort permission mode ask allow instructions busy queue steer group chats router haiku report bugs bug reports rules deny what if permissions site path file folder command shell tool webhook routine"
@@ -120,6 +137,7 @@ pub(super) fn page_words(screen: Screen) -> &'static str {
         }
         Screen::Routines => "routines schedule every day hours times weekdays cron webhook history runs calendar week",
         Screen::Tasks => "tasks jobs long work",
+        Screen::AddDevice => "add devices pair phone iphone link qr code scanner",
         _ => "",
     }
 }
@@ -130,6 +148,10 @@ pub(super) fn settings_found(query: &str) -> Vec<Page> {
     settings_groups()
         .into_iter()
         .flat_map(|(_, pages)| pages)
+        .chain([
+            ("find-phone", Ico::Monitor, "Devices", Screen::AddDevice),
+            ("find-server", Ico::Server, "This server", Screen::Server),
+        ])
         .filter(|(_, _, label, screen)| {
             q.split_whitespace().all(|word| {
                 label.to_lowercase().contains(word) || page_words(*screen).contains(word)
@@ -155,6 +177,7 @@ impl Loom {
         cx: &mut Context<Self>,
     ) {
         change(&mut self.prefs);
+        window.set_ui_zoom(self.prefs.ui_percent as f32 / 100.);
         self.prefs.save(&data_dir());
         crate::prefs::use_fonts(&self.prefs);
         crate::theme(cx, self.p.dark);
@@ -187,11 +210,7 @@ impl Loom {
             crate::theme(cx, dark);
             cx.notify();
         }
-        shell::follow_theme(
-            self.hwnd,
-            self.prefs.dark_icon(dark),
-            self.prefs.icon_by_system(),
-        );
+        shell::follow_theme(self.hwnd, dark, self.prefs.icon_by_system());
     }
 
     /// What the prefs ask of the system while loom runs: keeping the computer awake
@@ -290,30 +309,524 @@ impl Loom {
         .into_any_element()
     }
 
-    /// Appearance: the theme, how big the chat's words are, the fonts, and emoji.
-    pub(super) fn appearance_page(&mut self, cx: &mut Context<Self>) -> Div {
-        let theme = self.pref_choice(
-            "theme",
-            self.prefs.theme,
-            &[
-                (Theme::System, "System"),
-                (Theme::Light, "Light"),
-                (Theme::Dark, "Dark"),
-            ],
-            |p, v| p.theme = v,
-            cx,
-        );
-        let text = self.pref_choice(
-            "text",
-            self.prefs.text,
-            &[
-                (Text::Small, "Small"),
-                (Text::Normal, "Default"),
-                (Text::Large, "Large"),
-            ],
-            |p, v| p.text = v,
-            cx,
-        );
+    fn setting_link(
+        &self,
+        label: &'static str,
+        screen: Screen,
+        icon: Option<Ico>,
+        value: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.p;
+        div()
+            .id(SharedString::from(format!("go-{label}")))
+            .role(Role::Button)
+            .aria_label(label)
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap(px(11.))
+            .h(px(43.))
+            .px(px(9.))
+            .rounded(px(10.))
+            .text_size(px(14.))
+            .text_color(p.ink_2)
+            .soft_hover(transparent_black(), p.hover, None)
+            .when_some(icon, |d, i| d.child(Icon::new(i).size(px(18.))))
+            .when(screen == Screen::Server, |d| {
+                d.child(self.server_yarn(
+                    self.spool_state(),
+                    &server_name(&self.model, &self.here),
+                    21.,
+                ))
+            })
+            .child(div().flex_1().min_w_0().text_color(p.ink).child(label))
+            .when(!value.is_empty(), |d| {
+                d.child(div().text_size(px(13.)).child(value))
+            })
+            .child(Icon::new(Ico::ChevronRight).size(px(15.)))
+            .on_click(cx.listener(move |this, _, _, cx| this.open(screen, cx)))
+    }
+
+    fn size_control(&self, chat: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
+        let (label, value, unit, range, step) = if chat {
+            ("Chat text", self.prefs.chat_px, " px", CHAT_PX, 1)
+        } else {
+            ("Interface size", self.prefs.ui_percent, "%", UI_PERCENT, 5)
+        };
+        let button = |increase: bool| {
+            let next = if increase { value + step } else { value - step };
+            let enabled = range.contains(&next);
+            let action = if increase { "Increase" } else { "Decrease" };
+            div()
+                .id(SharedString::from(format!("{label}-{action}")))
+                .role(Role::Button)
+                .aria_label(format!("{action} {label}"))
+                .size(px(30.))
+                .rounded(px(8.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(if increase { Ico::Plus } else { Ico::Minus }).size(px(15.)))
+                .when(!enabled, |d| d.opacity(0.3))
+                .when(enabled, |d| {
+                    d.cursor_pointer()
+                        .soft_hover(transparent_black(), p.hover, None)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.set_prefs(
+                                |v| {
+                                    if chat {
+                                        v.chat_px = next
+                                    } else {
+                                        v.ui_percent = next
+                                    }
+                                },
+                                window,
+                                cx,
+                            )
+                        }))
+                })
+        };
+        div()
+            .w(px(136.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_1()
+            .border_color(p.line)
+            .bg(p.bg)
+            .rounded(px(10.))
+            .text_size(px(13.))
+            .child(button(false))
+            .child(format!("{value}{unit}"))
+            .child(button(true))
+            .into_any_element()
+    }
+
+    fn theme_choice(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.segments(
+            THEMES
+                .iter()
+                .map(|&(value, label, ref icon)| {
+                    self.segment(format!("theme-{label}"), "", self.prefs.theme == value)
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .h(px(32.))
+                        .px(px(8.))
+                        .gap(px(5.))
+                        .child(img(icon.clone()).size(px(20.)).rounded(px(5.)))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.set_prefs(|p| p.theme = value, window, cx);
+                        }))
+                })
+                .collect(),
+        )
+        .into_any_element()
+    }
+
+    fn display_controls(&self, cx: &mut Context<Self>) -> Div {
+        let line = |label: &'static str, control: AnyElement| {
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .min_h(px(46.))
+                .justify_between()
+                .gap(px(6.))
+                .text_size(px(14.))
+                .child(label)
+                .child(control)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .child(line("Interface size", self.size_control(false, cx)))
+            .child(line("Chat text", self.size_control(true, cx)))
+            .child(line("Theme", self.theme_choice(cx)))
+    }
+
+    fn chat_preview(&self) -> Div {
+        let p = self.p;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(11.))
+            .bg(p.side)
+            .p(px(16.))
+            .rounded(px(16.))
+            .text_size(px(self.prefs.chat_px as f32))
+            .child(
+                div().flex().justify_end().child(
+                    div()
+                        .rounded(px(15.))
+                        .bg(person_bubble(p, self.accent(), self.prefs.vibrant()))
+                        .py(px(8.))
+                        .px(px(14.))
+                        .child("How about Thursday?"),
+                ),
+            )
+            .child(
+                div().flex().child(
+                    div()
+                        .when(self.prefs.bubbles, |d| {
+                            d.bg(p.bg).rounded(px(15.)).px(px(14.)).py(px(8.))
+                        })
+                        .child("You're free after 11."),
+                ),
+            )
+    }
+
+    fn settings_back(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.menu_item("home-back", Ico::ArrowLeft, "Settings", false)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.settings_in
+                    .update(cx, |s, cx| s.set_value("", window, cx));
+                this.open(Screen::QuickSettings, cx);
+            }))
+    }
+
+    /// Common actions stay in the popup, without a trip through the page list.
+    pub(super) fn quick_settings(&self, width: f32, compact: bool, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let stacked = width < 710.;
+        let all = self.popup == Some(Screen::AllSettings);
+        let header = div()
+            .h(px(80.))
+            .px(px(29.))
+            .pr(px(102.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(10.))
+            .when(all && compact, |d| d.child(self.settings_back(cx)))
+            .when(!all || !compact, |d| {
+                d.child(
+                    div()
+                        .text_size(px(23.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(if all {
+                            "All settings"
+                        } else if compact {
+                            "Settings"
+                        } else {
+                            "Quick settings"
+                        }),
+                )
+            })
+            .when(compact, |d| {
+                d.child(
+                    div().w(px(187.)).min_w_0().text_size(px(13.)).child(
+                        Input::new(&self.settings_in)
+                            .prefix(Icon::new(IconName::Search).small().text_color(p.ink_3))
+                            .cleanable(true),
+                    ),
+                )
+            });
+        let frame = div().flex_1().min_h_0().flex().flex_col().child(header);
+        let body = div()
+            .id("quick-settings")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(24.))
+            .pb(px(18.));
+        let query = self.settings_in.read(cx).value().trim().to_owned();
+        if all || (compact && !query.is_empty()) {
+            let mut list = div().flex().flex_col().gap(px(4.));
+            let found = settings_found(if compact { &query } else { "" });
+            if found.is_empty() {
+                list = list.child("Nothing found");
+            }
+            for (id, icon, name, screen) in found {
+                list = list.child(self.menu_item(id, icon, name, false).h(px(37.)).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.settings_in
+                            .update(cx, |v, cx| v.set_value("", window, cx));
+                        this.open(screen, cx);
+                    }),
+                ));
+            }
+            return frame.child(body.child(list));
+        }
+        let quiet = self.prefs.sounds.quiet;
+        let sleep = if cx.reduce_motion() {
+            f32::from(quiet)
+        } else {
+            motion::level(&"quiet-loop".into(), quiet, 1.15)
+        };
+        let toggle =
+            self.switch("quick-quiet", quiet)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.set_prefs(|p| p.sounds.quiet = !quiet, window, cx);
+                }));
+        let violet = thread::color("lavender", p.dark);
+        let notify = self.prefs.notify;
+        let hours = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(9.))
+                    .child(
+                        div()
+                            .id("hours")
+                            .cursor_pointer()
+                            .text_size(px(23.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!(
+                                "{} - {}",
+                                self.prefs.sounds.from, self.prefs.sounds.to
+                            ))
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.open(Screen::AppPrefs, cx)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("quick-notify")
+                            .flex()
+                            .gap(px(5.))
+                            .items_center()
+                            .cursor_pointer()
+                            .text_size(px(12.5))
+                            .text_color(p.ink_2)
+                            .child(Icon::new(if notify { Ico::Bell } else { Ico::BellOff }).small())
+                            .child(if notify {
+                                "Notifications on"
+                            } else {
+                                "Notifications off"
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set_prefs(|v| v.notify = !notify, window, cx)
+                            })),
+                    ),
+            )
+            .child(crate::loops::bedtime(violet, sleep));
+        let heading = |title: &'static str| {
+            div()
+                .text_size(px(17.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title)
+        };
+        let panel = || {
+            div()
+                .rounded(px(18.))
+                .px(px(19.))
+                .py(px(15.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+        };
+        let main = panel()
+            .bg(p.side)
+            .child(
+                div()
+                    .id("main-settings")
+                    .role(Role::Button)
+                    .aria_label("Main settings")
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(30.))
+                    .cursor_pointer()
+                    .soft_ink(p.ink, p.ink_2)
+                    .child(folio::Mark::Settings.draw(19.))
+                    .child(heading("Main settings").flex_1())
+                    .child(
+                        Icon::new(Ico::ChevronRight)
+                            .size(px(16.))
+                            .text_color(p.ink_2),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.open(Screen::MainSettings, cx))),
+            )
+            .child(self.display_controls(cx));
+        let night = panel()
+            .bg(motion::mix(p.side, violet, 0.09))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .id("quiet-page")
+                            .cursor_pointer()
+                            .flex()
+                            .flex_1()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(Icon::new(Ico::Moon).size(px(19.)))
+                            .child(heading("Quiet hours"))
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.open(Screen::AppPrefs, cx)),
+                            ),
+                    )
+                    .child(toggle),
+            )
+            .child(hours);
+        let devices = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .border_1()
+            .border_color(p.line)
+            .rounded(px(18.))
+            .px(px(17.))
+            .py(px(13.))
+            .child(
+                div()
+                    .id("quick-devices")
+                    .cursor_pointer()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(heading("Devices"))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(p.ink_2)
+                            .child("This computer"),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.open(Screen::AddDevice, cx))),
+            )
+            .child(
+                div()
+                    .id("quick-phone")
+                    .role(Role::Button)
+                    .aria_label("Add your phone")
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(11.))
+                    .h(px(35.))
+                    .rounded(px(11.))
+                    .soft_hover(
+                        motion::mix(p.bg, p.ok, 0.12),
+                        motion::mix(p.bg, p.ok, 0.2),
+                        None,
+                    )
+                    .text_color(p.ok)
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(Icon::new(Ico::Smartphone).size(px(16.)))
+                    .child("Add your phone")
+                    .on_click(cx.listener(|this, _, _, cx| this.open(Screen::AddDevice, cx))),
+            );
+        let columns = |a: Div, b: Div| {
+            div()
+                .flex()
+                .gap(px(if stacked { 10. } else { 16. }))
+                .when(stacked, |d| d.flex_col())
+                .child(a.when(!stacked, |d| d.flex_1().min_w_0()))
+                .child(b.when(!stacked, |d| d.flex_1().min_w_0()))
+        };
+        let mut link =
+            |label, screen, icon, value| self.setting_link(label, screen, icon, value, cx);
+        let you = div()
+            .flex()
+            .flex_col()
+            .child(link(
+                "About you",
+                Screen::Profile,
+                Some(Ico::CircleUserRound),
+                String::new(),
+            ))
+            .child(link(
+                "Chat",
+                Screen::ChatPrefs,
+                Some(Ico::MessageSquare),
+                if self.prefs.bubbles {
+                    "Bubbles".into()
+                } else {
+                    "Plain replies".into()
+                },
+            ))
+            .child(link(
+                "Notifications and sounds",
+                Screen::AppPrefs,
+                Some(Ico::Bell),
+                String::new(),
+            ))
+            .child(link("Voice", Screen::Voice, Some(Ico::Mic), String::new()));
+        let work = div()
+            .flex()
+            .flex_col()
+            .child(link(
+                "Agents",
+                Screen::Agents,
+                Some(Ico::Users),
+                self.model
+                    .agents
+                    .iter()
+                    .filter(|a| !a.hidden)
+                    .count()
+                    .to_string(),
+            ))
+            .child(link(
+                "Spools",
+                Screen::Spools,
+                Some(Ico::Spool),
+                self.model.installed_rows().len().to_string(),
+            ))
+            .child(link(
+                "Routines",
+                Screen::Routines,
+                Some(Ico::Clock),
+                String::new(),
+            ))
+            .child(link("This server", Screen::Server, None, String::new()));
+        let footer = div()
+            .flex()
+            .justify_between()
+            .items_center()
+            .border_t_1()
+            .border_color(p.line)
+            .pt(px(6.))
+            .px(px(6.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(p.ink_2)
+                    .child(format!("loom {}", crate::VERSION)),
+            )
+            .child(link("All settings", Screen::AllSettings, None, String::new()).w(px(136.)));
+        frame.child(
+            body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(columns(
+                        main,
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.))
+                            .child(night)
+                            .child(devices),
+                    ))
+                    .child(
+                        columns(you, work)
+                            .border_t_1()
+                            .border_color(p.line)
+                            .pt(px(8.)),
+                    )
+                    .child(footer),
+            ),
+        )
+    }
+
+    pub(super) fn appearance_page(&self, cx: &mut Context<Self>) -> Div {
         let font = self.pref_choice(
             "font",
             self.prefs.system_font,
@@ -328,32 +841,122 @@ impl Loom {
             |p, v| p.system_mono = v,
             cx,
         );
-        let mut groups = vec![
+        let emoji = div()
+            .id("appearance-emoji")
+            .role(Role::Button)
+            .aria_label("Emoji")
+            .cursor_pointer()
+            .rounded(px(10.))
+            .hover(|d| d.bg(self.p.hover))
+            .child(
+                self.row(
+                    None,
+                    "Emoji",
+                    None,
+                    Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .children(["👋", "🌱", "🍉"].map(|e| emoji_ui::picture(e, None, 20.)))
+                            .child(
+                                Icon::new(Ico::ChevronRight)
+                                    .small()
+                                    .text_color(self.p.ink_3),
+                            )
+                            .into_any_element(),
+                    ),
+                ),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open(Screen::Emoji, cx)));
+        let groups = vec![
+            self.chat_preview().into_any_element(),
             self.group(
                 None,
                 vec![
-                    self.row(None, "Theme", None, Some(theme))
+                    self.wrapping_row("Theme", self.theme_choice(cx))
                         .into_any_element(),
-                    self.row(None, "App icon", None, Some(self.app_icon_choice(cx)))
+                    self.row(
+                        None,
+                        "Interface size",
+                        None,
+                        Some(self.size_control(false, cx)),
+                    )
+                    .into_any_element(),
+                    self.row(None, "Chat text", None, Some(self.size_control(true, cx)))
                         .into_any_element(),
-                    self.row(None, "Chat text", None, Some(text))
-                        .into_any_element(),
-                ],
-            ),
-            self.group(
-                Some("Fonts"),
-                vec![
-                    self.row(None, "Words", None, Some(font)).into_any_element(),
-                    self.row(None, "Code", None, Some(mono)).into_any_element(),
+                    self.wrapping_row("Text font", font).into_any_element(),
+                    self.wrapping_row("Code font", mono).into_any_element(),
+                    emoji.into_any_element(),
+                    self.pref_switch(
+                        "pref-emoji-button",
+                        "Emoji button in composer",
+                        "",
+                        self.prefs.emoji_button,
+                        |p, v| p.emoji_button = v,
+                        cx,
+                    ),
                 ],
             ),
         ];
-        groups.extend(self.emoji_groups(cx));
         self.settings_page("appearance-page", "Appearance", None, groups)
     }
 
     /// Chat: how much of an agent's work its replies show, and how the composer sends.
+    fn sections(
+        &self,
+        labels: &[&str],
+        selected: usize,
+        change: fn(&mut Self, usize),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let items = labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| {
+                self.segment(format!("section-{label}"), label, i == selected)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        change(this, i);
+                        cx.notify();
+                    }))
+            })
+            .collect();
+        self.segments(items).into_any_element()
+    }
+
     pub(super) fn chat_prefs_page(&mut self, cx: &mut Context<Self>) -> Div {
+        let sections = self.sections(
+            &["Messages", "Composer", "Shortcuts"],
+            self.chat_section,
+            |s, i| s.chat_section = i,
+            cx,
+        );
+        if self.chat_section == 2 {
+            let keys = model::shortcuts::all(cfg!(target_os = "macos"))
+                .into_iter()
+                .map(|k| {
+                    self.row(
+                        None,
+                        k.what,
+                        None,
+                        Some(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(self.p.ink_2)
+                                .child(k.keys)
+                                .into_any_element(),
+                        ),
+                    )
+                    .into_any_element()
+                })
+                .collect();
+            return self.settings_page(
+                "chat-shortcuts",
+                "Chat",
+                None,
+                vec![sections, self.group(None, keys)],
+            );
+        }
         let tools = self.pref_choice(
             "tools",
             self.prefs.tools,
@@ -395,11 +998,11 @@ impl Loom {
         let style = self.pref_choice(
             "style",
             self.prefs.bubbles,
-            &[(true, "Bubbles"), (false, "Plain")],
+            &[(false, "Plain"), (true, "Bubbles")],
             |p, v| p.bubbles = v,
             cx,
         );
-        let messages = vec![
+        let mut messages = vec![
             self.row(None, "Chat width", None, Some(width))
                 .into_any_element(),
             self.row(None, "Agent replies", None, Some(style))
@@ -459,24 +1062,29 @@ impl Loom {
             )
             .into_any_element(),
         ];
-        let sidebar = vec![self.pref_switch(
+        messages.push(self.pref_switch(
             "pref-search",
             "Search in the sidebar",
             "",
             self.prefs.search,
             |p, v| p.search = v,
             cx,
-        )];
+        ));
         let groups = vec![
-            self.group(Some("Messages"), messages),
-            self.group(Some("Composer"), composer),
-            self.group(Some("Sidebar"), sidebar),
+            sections,
+            self.group(
+                None,
+                if self.chat_section == 0 {
+                    messages
+                } else {
+                    composer
+                },
+            ),
         ];
         self.settings_page("chat-prefs-page", "Chat", None, groups)
     }
 
-    /// App & notifications: how loom runs on this computer, and how it tells the person.
-    pub(super) fn app_prefs_page(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn main_settings(&self, width: f32, compact: bool, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let login = self.starts_at_login;
         let login_toggle =
@@ -489,31 +1097,203 @@ impl Loom {
                     }
                     cx.notify();
                 }));
-        let computer = vec![
-            self.row(
-                None,
-                "Start at login",
-                None,
-                Some(login_toggle.into_any_element()),
+        let heading = |title: &'static str| {
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(17.))
+                .pb(px(9.))
+                .child(title)
+        };
+        let section = || {
+            div()
+                .flex()
+                .flex_col()
+                .border_t_1()
+                .border_color(p.line)
+                .mt(px(12.))
+                .pt(px(12.))
+        };
+        let line = |title: &'static str, control: Stateful<Div>| {
+            div()
+                .flex()
+                .gap(px(8.))
+                .items_center()
+                .min_h(px(44.))
+                .text_size(px(14.))
+                .child(div().flex_1().child(title))
+                .child(control)
+        };
+        let toggle = |id: &'static str, on: bool, set: fn(&mut Prefs, bool)| {
+            self.switch(id, on).on_click(
+                cx.listener(move |this, _, window, cx| this.set_prefs(|v| set(v, !on), window, cx)),
             )
-            .into_any_element(),
-            self.pref_switch(
-                "pref-tray",
+        };
+        let computer = div()
+            .flex()
+            .flex_col()
+            .child(heading("This computer"))
+            .child(line("Start at login", login_toggle))
+            .child(line(
                 "Keep running when closed",
-                "",
-                self.prefs.tray,
-                |p, v| p.tray = v,
-                cx,
-            ),
-            self.pref_switch(
-                "pref-awake",
-                "Keep the computer awake while an agent works",
-                "",
-                self.prefs.awake,
-                |p, v| p.awake = v,
-                cx,
-            ),
-        ];
+                toggle("pref-tray", self.prefs.tray, |p, v| p.tray = v),
+            ))
+            .child(line(
+                "Stay awake while agents work",
+                toggle("pref-awake", self.prefs.awake, |p, v| p.awake = v),
+            ));
+        let auto = toggle("pref-auto-update", self.prefs.auto_update, |p, v| {
+            p.auto_update = v
+        });
+        let check = self
+            .small_button("pref-check-update", "Check for updates", false)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.update_said = Some("Looking…".into());
+                this.send_to(
+                    "",
+                    &serde_json::json!({"t":"update.check","id":"app.update"}),
+                );
+                cx.notify();
+            }));
+        let status = self.update_said.clone().or_else(|| {
+            self.hub()
+                .update
+                .as_ref()
+                .map(|(v, _)| format!("loom {v} is ready to restart into"))
+        });
+        let updates = section()
+            .child(heading("Updates"))
+            .child(line("Automatic updates", auto))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .min_h(px(44.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(p.ink_2)
+                            .child(format!("loom {}", crate::VERSION)),
+                    )
+                    .child(check),
+            )
+            .when_some(status, |d, s| d.child(div().text_size(px(13.)).child(s)));
+        let stacked = width < 710.;
+        let column = || {
+            div()
+                .flex()
+                .flex_col()
+                .when(!stacked, |d| d.flex_1().min_w_0())
+        };
+        let left = column()
+            .child(heading("Display"))
+            .child(self.chat_preview())
+            .child(self.display_controls(cx))
+            .child(
+                section()
+                    .child(self.setting_link(
+                        "Appearance",
+                        Screen::Appearance,
+                        Some(Ico::Sun),
+                        "Fonts and emoji".into(),
+                        cx,
+                    ))
+                    .child(self.setting_link(
+                        "Chat",
+                        Screen::ChatPrefs,
+                        Some(Ico::MessageSquare),
+                        if self.prefs.bubbles {
+                            "Bubbles".into()
+                        } else {
+                            "Plain replies".into()
+                        },
+                        cx,
+                    )),
+            );
+        let right = column()
+            .when(!stacked, |d| {
+                d.border_l_1().border_color(p.line).pl(px(22.))
+            })
+            .child(computer)
+            .child(updates)
+            .child(
+                section()
+                    .child(self.setting_link(
+                        "Notifications and sounds",
+                        Screen::AppPrefs,
+                        Some(Ico::Bell),
+                        String::new(),
+                        cx,
+                    ))
+                    .child(self.setting_link(
+                        "Devices",
+                        Screen::AddDevice,
+                        Some(Ico::Monitor),
+                        String::new(),
+                        cx,
+                    )),
+            );
+        let more = div()
+            .flex()
+            .justify_between()
+            .flex_wrap()
+            .gap(px(12.))
+            .child(
+                self.small_button("pref-whatsnew", "What's new", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.show_whatsnew(cx))),
+            )
+            .child(
+                self.small_button("pref-about", "About loom", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.open(Screen::AboutLoom, cx))),
+            );
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .flex_none()
+                    .h(px(78.))
+                    .pl(px(26.))
+                    .pr(px(88.))
+                    .when(compact, |d| {
+                        d.child(self.settings_back(cx))
+                            .child(Icon::new(Ico::ChevronRight).small().text_color(p.ink_3))
+                    })
+                    .child(
+                        div()
+                            .text_size(px(22.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Main settings"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("main-page")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(26.))
+                    .pb(px(18.))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(23.))
+                            .when(stacked, |d| d.flex_col())
+                            .child(left)
+                            .child(right),
+                    )
+                    .child(section().child(more)),
+            )
+    }
+
+    pub(super) fn app_prefs_page(&mut self, cx: &mut Context<Self>) -> Div {
         let mut notify = vec![self.pref_switch(
             "pref-notify",
             "Notifications",
@@ -533,47 +1313,16 @@ impl Loom {
             ));
         }
         let sounds = self.sound_rows(cx);
-        let check = self
-            .button("pref-check-update", "Check now", false)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.update_said = Some("Looking…".into());
-                this.send_to(
-                    "",
-                    &serde_json::json!({"t": "update.check", "id": "app.update"}),
-                );
-                cx.notify();
-            }));
-        // A line only when there's news: what Check now found, or one ready to go in.
-        let status = self.update_said.clone().or_else(|| {
-            self.hub()
-                .update
-                .as_ref()
-                .map(|(v, _)| format!("loom {v} is ready to restart into"))
-        });
-        let mut updates = vec![self
-            .row(
-                None,
-                format!("loom {}", crate::VERSION),
-                status,
-                Some(check.into_any_element()),
-            )
-            .into_any_element()];
-        // What's new, opened again (docs/updates.md, "What's new").
-        let whatsnew = self
-            .button("pref-whatsnew", "Show", false)
-            .on_click(cx.listener(|this, _, _, cx| this.show_whatsnew(cx)));
-        updates.push(
-            self.row(None, "What's new", None, Some(whatsnew.into_any_element()))
-                .into_any_element(),
-        );
-        updates.push(self.pref_switch(
-            "pref-auto-update",
-            "Update on its own",
-            "While no agent is working",
-            self.prefs.auto_update,
-            |p, v| p.auto_update = v,
-            cx,
-        ));
+        self.settings_page(
+            "app-prefs-page",
+            "Notifications and sounds",
+            None,
+            vec![self.group(None, notify), self.group(Some("Sounds"), sounds)],
+        )
+    }
+
+    pub(super) fn about_loom(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
         // Twemoji's licence asks for its name, the licence and a link (design/twemoji).
         let twemoji = self
             .button("credit-twemoji", "Licence", false)
@@ -616,14 +1365,12 @@ impl Loom {
             )
             .into_any_element(),
         ];
-        let groups = vec![
-            self.group(Some("This computer"), computer),
-            self.group(Some("Notifications"), notify),
-            self.group(Some("Sounds"), sounds),
-            self.group(Some("Updates"), updates),
-            self.group(Some("About"), about),
-        ];
-        self.settings_page("app-prefs-page", "App & notifications", None, groups)
+        self.settings_page(
+            "about-loom",
+            "About loom",
+            None,
+            vec![self.group(None, about)],
+        )
     }
 
     /// The Sounds group (docs/notifications.md, "Sounds"): loom's, the system's or none, the volume,
@@ -974,9 +1721,8 @@ pub(super) fn play(frame: &serde_json::Value) {
     crate::sound::play(file, volume);
 }
 
-/// The pictures App icon picks from (design/logo/png): Automatic's, the light and the
-/// dark icon cut corner to corner, then the light and the dark.
-static APP_ICONS: std::sync::LazyLock<[(AppIcon, &str, Arc<gpui::Image>); 3]> =
+/// Each theme has one hit target for its icon and its name.
+static THEMES: std::sync::LazyLock<[(Theme, &str, Arc<gpui::Image>); 3]> =
     std::sync::LazyLock::new(|| {
         let png = |bytes: &[u8]| {
             Arc::new(gpui::Image::from_bytes(
@@ -986,70 +1732,54 @@ static APP_ICONS: std::sync::LazyLock<[(AppIcon, &str, Arc<gpui::Image>); 3]> =
         };
         [
             (
-                AppIcon::Automatic,
-                "Automatic",
+                Theme::System,
+                "System",
                 png(include_bytes!("../../design/logo/png/app-auto-128.png")),
             ),
             (
-                AppIcon::Light,
+                Theme::Light,
                 "Light",
                 png(include_bytes!("../../design/logo/png/app-light-128.png")),
             ),
             (
-                AppIcon::Dark,
+                Theme::Dark,
                 "Dark",
                 png(include_bytes!("../../design/logo/png/app-128.png")),
             ),
         ]
     });
 
-impl Loom {
-    /// App icon's choice: each icon as a picture with its name under it, the one in use
-    /// ringed in ink.
-    fn app_icon_choice(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.p;
-        let now = self.prefs.app_icon;
-        let mut tiles = Vec::new();
-        for (value, label, image) in APP_ICONS.iter() {
-            let (value, on) = (*value, now == *value);
-            tiles.push(
-                div()
-                    .id(SharedString::from(format!("app-icon-{label}")))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(6.0))
-                    .cursor_pointer()
-                    .text_size(px(size::CAPTION))
-                    .when(on, |d| d.text_color(p.ink).font_weight(FontWeight::MEDIUM))
-                    .when(!on, |d| d.soft_ink(p.ink_2, p.ink))
-                    .child(
-                        div()
-                            .p(px(3.0))
-                            .rounded(px(12.0))
-                            .border_2()
-                            .border_color(if on { p.ink } else { gpui::transparent_black() })
-                            .child(img(image.clone()).size(px(44.0))),
-                    )
-                    .child(label.to_string())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.set_prefs(|p| p.app_icon = value, window, cx);
-                    })),
-            );
-        }
-        div()
-            .flex()
-            .gap(px(14.0))
-            .py(px(4.0))
-            .children(tiles)
-            .into_any_element()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{page_kind, settings_found, settings_groups, Screen};
     use crate::model::popup::Kind;
+    use gpui::{div, point, px, size, Context, IntoElement, Render, TestAppContext, Window};
+
+    #[gpui::test]
+    fn interface_zoom_tracks_platform_input_and_survives_resize(cx: &mut TestAppContext) {
+        struct Host;
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            cx.observe_window_bounds(window, |_: &mut Host, _, _| {})
+                .detach();
+            Host
+        });
+        // A preference change runs inside a view update. Notifying the native
+        // resize observer synchronously here would reenter that same view.
+        cx.update(|window, cx| host.update(cx, |_, _| window.set_ui_zoom(1.25)));
+        cx.simulate_resize(size(px(1000.), px(750.)));
+        cx.simulate_scale_factor_change(2.);
+        cx.simulate_mouse_move(point(px(500.), px(250.)), None, Default::default());
+        cx.update(|window, _| {
+            assert_eq!(window.viewport_size(), size(px(800.), px(600.)));
+            assert_eq!(window.mouse_position(), point(px(400.), px(200.)));
+            assert_eq!(window.scale_factor(), 2.5);
+        });
+    }
 
     #[test]
     fn pages_of_things_to_pick_from_are_lists() {
@@ -1084,6 +1814,11 @@ mod tests {
                 .collect()
         };
         assert!(screens("dark") == vec![Screen::Appearance]);
+        assert!(screens("interface size") == [Screen::MainSettings, Screen::Appearance]);
+        assert!(screens("app icon") == [Screen::Appearance]);
+        assert!(screens("devices") == [Screen::AddDevice]);
+        assert!(screens("updates") == [Screen::MainSettings]);
+        assert!(screens("quiet hours") == [Screen::AppPrefs]);
         assert!(screens("Tool calls") == vec![Screen::ChatPrefs]);
         assert!(screens("context compacted") == vec![Screen::ChatPrefs]);
         assert!(screens("brains") == vec![Screen::Programs]);
@@ -1109,14 +1844,16 @@ mod tests {
         assert_eq!(
             names,
             [
+                vec!["Quick settings", "Main settings"],
                 vec![
                     "About you",
                     "Appearance",
                     "Chat",
-                    "App & notifications",
+                    "Notifications and sounds",
                     "Voice"
                 ],
                 vec![
+                    "Agents",
                     "Defaults",
                     "Brains",
                     "Skills",

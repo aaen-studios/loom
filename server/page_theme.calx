@@ -4,8 +4,8 @@ module server.page_theme
 // loom's colours, font and radii for an agent's page (server/pages.calx).
 pub const THEME: str = #"
 :where(:root) {
-  --radius-row: 6px;
-  --radius-card: 10px;
+  --radius-row: 10px;
+  --radius-card: 17px;
   --radius: var(--radius-row);
   --font: "Geist", -apple-system, "Segoe UI", system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;

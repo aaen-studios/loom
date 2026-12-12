@@ -9,7 +9,7 @@ Bugs in loom go in [aaen-studios/loom's issues](https://github.com/aaen-studios/
 
 ## What to put in
 
-- The loom version: click the server's name at the bottom of the sidebar.
+- The loom version: click the yarn ball at the top left.
 - Where: which app (Windows, Mac, Linux or iPhone), and where the server runs (in the desktop app, on a server, or in Docker).
 - The agent program, for a problem in a chat.
 - The steps that make it happen, what you expected, and what happened instead.

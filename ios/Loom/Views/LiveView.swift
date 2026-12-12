@@ -15,10 +15,16 @@ struct LiveView: View {
             VStack(spacing: 0) {
                 header(live)
                     .padding(.top, Tokens.Space.m)
-                TimelineView(.animation) { tl in
+                TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
                     VStack(spacing: Tokens.Space.xl) {
-                        LiveThread(live: live, at: tl.date, height: min(g.size.height * 0.18, 70))
-                            .frame(maxHeight: .infinity)
+                        VStack(spacing: Tokens.Space.m) {
+                            if let agent = session.model.agent(live.agent) {
+                                AgentThread(agent: agent, width: min(g.size.height * 0.18, 128))
+                            }
+                            LiveThread(live: live, at: tl.date, height: min(g.size.height * 0.08, 38))
+                                .frame(height: 62)
+                        }
+                        .frame(maxHeight: .infinity)
                         words(live, at: tl.date)
                             .frame(height: 132, alignment: .top)
                     }

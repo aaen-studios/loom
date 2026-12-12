@@ -4104,11 +4104,62 @@ fn field_number(row: Json, field: String) -> f64? {
     return none
 }
 
+// Keep the order of the fields (also the order of a reply). A group name
+// separates neighbouring sets of picks without relying on the label's language.
+fn form_bands(fields: List<Json>, rows: bool) -> Json {
+    var bands = List<Json>()
+    var i = 0usize
+    while i < fields.len() {
+        let field = fields[i].copy()
+        let kind = words_of(field.get(String("kind")) ?? Json.Null)
+        let group = field.get(String("group")) ?? Json.Null
+        i += 1
+        if kind == "toggle" {
+            bands.push(Obj.new().j("single", field).done())
+        } else if rows {
+            bands.push(Obj.new().j("row", field).done())
+        } else if listed(" date time number select ", kind.copy()) {
+            var strip: List<Json> = [field]
+            while i < fields.len() and strip.len() < 3 {
+                let next = fields[i].copy()
+                if (next.get(String("group")) ?? Json.Null) != group or not listed(" date time number select ", words_of(next.get(String("kind")) ?? Json.Null)) { break }
+                strip.push(next)
+                i += 1
+            }
+            bands.push(Obj.new().j("strip", Json.Array(strip)).done())
+        } else if kind == "textarea" and not truthy(field.get(String("value")) ?? Json.Null) and not truthy(field.get(String("required")) ?? Json.Null) {
+            bands.push(Obj.new().j("note", field).done())
+        } else if listed(" textarea segmented radio checks datetime-local month ", kind.copy()) {
+            bands.push(Obj.new().j("block", field).done())
+        } else {
+            var band = Obj.new().j("line", field)
+            if i < fields.len() and fields[i].get(String("kind")) == some(Json.Str(String("toggle"))) and (fields[i].get(String("group")) ?? Json.Null) == group {
+                band = band.j("toggle", fields[i].copy())
+                i += 1
+            }
+            bands.push(band.done())
+        }
+    }
+    return Json.Array(bands)
+}
+
 // A loom template's props as it takes them, from what agents often give it
 // (LOO-668): Compare's options as objects with a name, label or title, and a
 // best as an option's place; Steps' and Timeline's states in other words.
 fn as_meant(name: String, env: LinkedMap<String, Json>) -> LinkedMap<String, Json> {
     var out = env.copy()
+    if name == "FormField" {
+        let field = found(env.copy(), String("field")) ?? Json.Null
+        if field.get(String("kind")) == some(Json.Str(String("checks"))) and field.get(String("value")) == none {
+            out.insert(String("field"), set_field(field, "value", Json.Array(List<Json>())))
+        }
+    }
+    if name == "FormGroup" {
+        if let Json.Array(fields) = found(env.copy(), String("fields")) ?? Json.Null {
+            let rows = found(env.copy(), String("layout")) == some(Json.Str(String("rows")))
+            out.insert(String("bands"), form_bands(fields, rows))
+        }
+    }
     if name == "Compare" {
         var names = List<Json>()
         if let Json.Array(options) = found(env.copy(), String("options")) ?? Json.Null {

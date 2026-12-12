@@ -52,9 +52,11 @@ impl Profile {
 }
 
 // Which kind of program a program is, for its logins: "claude", "codex",
-// "gemini", "opencode", "copilot", "cursor" (LOO-717), or "" for one loom knows
+// "devin", "gemini", "opencode", "copilot", "cursor", or "" for one loom knows
 // no logins or keys of.
 pub fn kind_of(name: String, command: String, args: List<String>, source: String) -> str {
+    let exe = last_part(command.copy()).to_lower_root()
+    if source == "devin" or exe == "devin" or exe == "devin.exe" or name == "devin" { return "devin" }
     var said = "{name} {source} {last_part(command)}"
     for a in args { said.push_str(" {last_part(a)}") }
     let s = said.to_lower_root()
@@ -77,6 +79,7 @@ fn last_part(path: String) -> String {
 
 // The variable that names the folder a kind of program keeps its login in.
 pub fn variable_of(kind: str) -> str {
+    if kind == "devin" { return "XDG_DATA_HOME" }
     if kind == "claude" { return "CLAUDE_CONFIG_DIR" }
     if kind == "codex" { return "CODEX_HOME" }
     return ""
@@ -84,6 +87,7 @@ pub fn variable_of(kind: str) -> str {
 
 // The variable a kind of program takes an API key in.
 pub fn key_variable(kind: str) -> str {
+    if kind == "devin" { return "WINDSURF_API_KEY" }
     if kind == "claude" { return "ANTHROPIC_API_KEY" }
     if kind == "codex" { return "OPENAI_API_KEY" }
     if kind == "gemini" { return "GEMINI_API_KEY" }
@@ -153,7 +157,15 @@ pub fn providers_now(kind: str, settings: Json) -> Json {
 
 // Whether `kind`'s program keeps its logins in folders loom reads (find).
 pub fn has_folders(kind: str) -> bool {
-    return kind == "claude" or kind == "codex" or kind == "gemini"
+    return variable_of(kind).len() > 0 or kind == "gemini"
+}
+
+pub fn profile_env(kind: str, dir: String) -> Json {
+    var o = Obj.new()
+    let name = variable_of(kind)
+    if name.len() > 0 { o = o.s(name, dir.copy()) }
+    if kind == "devin" { o = o.s("XDG_CONFIG_HOME", "{dir}/config") }
+    return o.done()
 }
 
 // The variable provider `id` of `kind`'s program takes its key in, or "".
@@ -189,6 +201,26 @@ fn path_key(path: String) -> String {
 // `own`, the folders loom signed it in to. Signed in or not, each once, the
 // default first.
 pub fn find(kind: str, home: String, env_dir: String, ours: List<String>) -> List<Profile> {
+    if kind == "devin" {
+        // XDG_DATA_HOME is the root, not the devin subdirectory. Only look at
+        // the file's presence and size. Its contents never go to the app.
+        var roots = List<String>()
+        if env_dir.len() > 0 { roots.push(env_dir.copy()) }
+        else if home.len() > 0 { roots.push("{home}/.local/share") }
+        roots.extend(ours.copy())
+        var profiles = List<Profile>()
+        for root in roots {
+            let file = "{root}/devin/credentials.toml"
+            let signed = fs.is_file(file.copy()) and match fs.metadata(file) {
+                ok(m) => m.size > 0,
+                err(_) => false,
+            }
+            let first = profiles.len() == 0
+            let label = if first { String("Default") } else { last_part(root.copy()) }
+            profiles.push(Profile { dir: root.copy(), account: label, default: first, signed_in: signed })
+        }
+        return profiles
+    }
     var dirs = List<(String, bool)>()
     let base = if kind == "claude" { ".claude" } else if kind == "codex" { ".codex" } else if kind == "gemini" { ".gemini" } else { return List<Profile>() }
     // A program with no variable for its folder keeps one login, in its default.
@@ -353,6 +385,8 @@ pub enum In {
 // What it tells the loop.
 pub struct Said {
     pub program: String
+    pub model: String
+    pub options: Json
     pub url: String    // the sign-in page, once the program names it, or ""
     pub checking: bool    // signed in: checking it answers
     pub done: bool
@@ -362,6 +396,7 @@ pub struct Said {
 // A sign-in, or a check alone.
 pub struct Job {
     pub program: String
+    pub model: String
     pub command: String
     pub args: List<String>
     pub env: Json    // the program's settings, and the variable of the folder it signs in to
@@ -371,6 +406,7 @@ pub struct Job {
 
 struct Worker {
     job: Job
+    options: Json
     said: Sender<Said>
     inbox: Receiver<In>
     wake: LoopWaker
@@ -384,7 +420,7 @@ struct Worker {
 pub fn start(job: own Job, said: own Sender<Said>, wake: LoopWaker) -> Sender<In> {
     let inbox = Receiver<In>()
     let to = inbox.sender()
-    _ = unsafe { Thread.spawn(Worker { job: job, said: said, inbox: inbox, wake: wake, url: String(), stopped: false, last: String() }) }
+    _ = unsafe { Thread.spawn(Worker { job: job, options: Json.Null, said: said, inbox: inbox, wake: wake, url: String(), stopped: false, last: String() }) }
     return to
 }
 
@@ -433,7 +469,7 @@ fn now_ms() -> i64 {
 
 impl Worker {
     fn tell(mut self, checking: bool, done: bool, error: String) {
-        self.said.send(Said { program: self.job.program.copy(), url: self.url.copy(), checking: checking, done: done, error: error.copy() })
+        self.said.send(Said { program: self.job.program.copy(), model: self.job.model.copy(), options: self.options.copy(), url: self.url.copy(), checking: checking, done: done, error: error.copy() })
         self.wake.wake()
     }
 
@@ -581,17 +617,62 @@ impl Worker {
         var child = try self.spawn(self.job.command.copy(), self.job.args.copy(), dir.copy())
         let init = Obj.new().i("protocolVersion", 1).j("clientCapabilities", Obj.new().j("fs", Obj.new().b("readTextFile", false).b("writeTextFile", false).done()).b("terminal", false).done()).j("clientInfo", Obj.new().s("name", String("loom")).s("version", String("0.2.0-dev")).done()).done()
         put(child, "{request(1, "initialize", init)}\n")
-        if let err(e) = self.answer(child, 1, START_MS) {
-            end(mut child)
-            fail e
+        let initialized = match self.answer(child, 1, START_MS) {
+            ok(r) => r,
+            err(e) => {
+                end(mut child)
+                fail e
+            },
         }
+        let closes = at(at(at(initialized, "agentCapabilities"), "sessionCapabilities"), "close") != Json.Null
         put(child, "{request(2, "session/new", Obj.new().s("cwd", dir).j("mcpServers", Json.Array(List<Json>())).done())}\n")
-        let made = match self.answer(child, 2, START_MS) {
-            ok(_) => String(),
+        let made = match self.session_options(child, closes) {
+            ok(options) => {
+                self.options = options
+                String()
+            },
             err(e) => "{e}",
         }
         end(mut child)
         if made.len() > 0 { fail made }
+    }
+
+    // A preview has its own session, no MCP servers and no prompts. Changing
+    // the model here must not change a running chat just to inspect its effort.
+    fn session_options(mut self, child: Child, closes: bool) -> Json ! Error {
+        let made = try self.answer(child, 2, START_MS)
+        var error = String()
+        let result = match self.select_model(child, made.copy()) {
+            ok(options) => options,
+            err(e) => {
+                error = "{e}"
+                Json.Null
+            },
+        }
+        if closes {
+            if let sid = str_at(made, "sessionId") {
+                put(child, "{request(4, "session/close", Obj.new().s("sessionId", sid).done())}\n")
+                if let err(_) = self.answer(child, 4, 2000) {}
+            }
+        }
+        if error.len() > 0 { fail error }
+        return result
+    }
+
+    fn select_model(mut self, child: Child, made: Json) -> Json ! Error {
+        let options = at(made.copy(), "configOptions")
+        let model = self.job.model.copy()
+        if model.len() == 0 { return options }
+        if let Json.Array(list) = options.copy() {
+            for option in list {
+                if (str_at(option.copy(), "category") ?? str_at(option.copy(), "id") ?? String()) != "model" { continue }
+                if str_at(option.copy(), "currentValue") == some(model.copy()) { return options }
+                let args = Obj.new().s("sessionId", str_at(made, "sessionId") ?? String()).s("configId", str_at(option, "id") ?? String("model")).s("value", model).done()
+                put(child, "{request(3, "session/set_config_option", args)}\n")
+                return at(try self.answer(child, 3, START_MS), "configOptions")
+            }
+        }
+        fail "The program has no model picker."
     }
 }
 
@@ -651,6 +732,20 @@ pub fn pick_method(methods: Json, wanted: String) -> Json? {
         return some(m.copy())
     }
     return none
+}
+
+@test
+fn devin_finds_the_xdg_login_and_keeps_other_profiles_separate() {
+    let root = fs.temp_dir()!
+    fs.make_dir_all("{root}/data/devin")!
+    fs.write("{root}/data/devin/credentials.toml", "test".to_bytes())!
+    let profiles = find("devin", String(), "{root}/data", ["{root}/other"])
+    assert(profiles[0].signed_in and profiles[0].default and not profiles[1].signed_in)
+    let env = profile_env("devin", "{root}/other")
+    assert(str_at(env.copy(), "XDG_DATA_HOME") == some("{root}/other"))
+    assert(str_at(env, "XDG_CONFIG_HOME") == some("{root}/other/config"))
+    assert(key_variable(kind_of(String("work"), String("/bin/devin"), [String("acp")], String())) == "WINDSURF_API_KEY")
+    fs.remove_dir_all(root)!
 }
 
 @test

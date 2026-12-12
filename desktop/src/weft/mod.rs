@@ -235,12 +235,13 @@ impl View {
     pub fn has_surface(&self) -> bool {
         let mut n = &self.tree;
         loop {
-            let s = &n.s;
-            if s.bg.is_some()
-                || s.bw.is_some_and(|w| w.iter().any(|b| *b > 0.0))
-                || s.ring.is_some()
-                || s.shadow.as_ref().is_some_and(|sh| !sh.is_empty())
-            {
+            let framed = |s: &Style| {
+                s.bg.is_some()
+                    || s.bw.is_some_and(|w| w.iter().any(|b| *b > 0.0))
+                    || s.ring.is_some()
+                    || s.shadow.as_ref().is_some_and(|sh| !sh.is_empty())
+            };
+            if framed(&n.s) || n.v.iter().any(|(_, s)| framed(s)) {
                 return true;
             }
             match n.c.as_slice() {
@@ -248,6 +249,37 @@ impl View {
                 _ => return false,
             }
         }
+    }
+
+    /// Only a bare, fluid control group gets Loom's reply card. A chart's
+    /// tooltips alone don't make it a control, nor does a script updating text.
+    pub fn reply_card(&self) -> bool {
+        fn controls(n: &Node) -> bool {
+            n.press.is_some()
+                || n.drop.is_some()
+                || n.sort.is_some()
+                || match &n.kind {
+                    Kind::Input { .. }
+                    | Kind::Select { .. }
+                    | Kind::Toggle { .. }
+                    | Kind::Tabs { .. }
+                    | Kind::Box { form: Some(_), .. } => true,
+                    Kind::Table { edit, rows, .. } => {
+                        edit.is_some()
+                            || rows
+                                .iter()
+                                .flatten()
+                                .any(|cell| cell.c.iter().any(controls))
+                    }
+                    Kind::Chart(chart) => chart.pick.is_some() || chart.brush.is_some(),
+                    _ => false,
+                }
+                || n.c.iter().any(controls)
+        }
+        self.width == Width::Fill
+            && self.dark.is_none()
+            && !self.has_surface()
+            && (self.live.is_some() || controls(&self.tree))
     }
 
     /// The person's files its pictures show, by SHA-256, each once: what the app
@@ -2763,6 +2795,7 @@ pub struct Series {
     pub color: Option<Color>,
     pub mark: String,
     pub smooth: bool,
+    pub dots: bool,
     pub points: Vec<[f32; 3]>,
     pub bars: Vec<[f32; 4]>,
     pub slices: Vec<[f32; 2]>,
@@ -2824,6 +2857,7 @@ impl Chart {
                         color: s.get("color").and_then(Color::of),
                         mark: text(s, "mark"),
                         smooth: s.get("curve").and_then(Value::as_str) == Some("smooth"),
+                        dots: s.get("dots") == Some(&Value::Bool(true)),
                         points: rows_of::<3>(s.get("points")),
                         bars: rows_of::<4>(s.get("bars")),
                         slices: rows_of::<2>(s.get("slices")),
@@ -3015,6 +3049,7 @@ pub enum Kind {
         name: String,
         value: String,
         placeholder: String,
+        rows: usize,
         /// A range's least, most and step: 0, 100 and 1 where it doesn't say. A time's
         /// step is in seconds, a date's in days and a month's in months.
         range: (f64, f64, f64),
@@ -3549,6 +3584,7 @@ impl Node {
             "input" => Kind::Input {
                 kind: text(v, "kind"),
                 name: text(v, "name"),
+                rows: num(v, "rows").unwrap_or(3.).clamp(1., 20.) as usize,
                 value: match v.get("value") {
                     Some(Value::String(s)) => s.clone(),
                     Some(Value::Number(n)) => n.to_string(),
@@ -3817,6 +3853,27 @@ fn said(v: &Value) -> String {
 mod tests {
     use super::*;
     use gpui::ProjectiveTransform;
+
+    #[test]
+    fn only_unframed_controls_get_a_reply_card() {
+        let mut v = json!({"tree":{"t":"box","id":"root","c":[{"t":"chart","id":"plot"}]}});
+        let card = |v: &Value| View::of(v).unwrap().reply_card();
+        assert!(!card(&v));
+        v["tree"]["c"][0] = json!({"t":"box","id":"form","form":{"action":"reply"}});
+        assert!(card(&v));
+        v["tree"]["c"][0]["s"] = json!({"bg":"@raised"});
+        assert!(!card(&v));
+        v["tree"]["c"][0] = json!({"t":"toggle","id":"check","name":"done"});
+        assert!(card(&v));
+        v["tree"]["v"] = json!({"dark":{"bg":"@bg"}});
+        assert!(!card(&v));
+        v["tree"]["v"] = json!({});
+        v["width"] = json!(320);
+        assert!(!card(&v));
+        v["width"] = json!("fill");
+        v["scheme"] = json!("dark");
+        assert!(!card(&v));
+    }
 
     #[test]
     fn reads_a_view() {

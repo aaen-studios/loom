@@ -29,6 +29,7 @@ import shared.files.{is_sha, sweep}
 import shared.reply as replies
 import shared.emoji
 import shared.sounds
+import shared.shape
 import shared.notices.{Notice, Shown}
 import shared.notices
 import core.login.{Kind, Outcome, Pending, address, request_body}
@@ -1374,6 +1375,10 @@ impl Conn {
             }
         } else if t == "result" {
             let id = str_at(f, "id") ?? String()
+            if id.starts_with("app.shape_") and legacy_shape(at(f.copy(), "error")) {
+                self.tell(merge(f, Obj.new().b("local_shape", true).done()))
+                return
+            }
             if id.starts_with(MAKING) {
                 self.ensure_held(batch, mut held)
                 self.made_conversation(f)
@@ -2941,6 +2946,22 @@ pub fn moved_signed(f: Json, key: String) -> bool {
     let message = moved_message(str_at(f.copy(), "instance") ?? String(), str_at(f.copy(), "address") ?? String(), int_at(f.copy(), "at") ?? 0)
     let signature = bytes.from_hex(str_at(f, "signature") ?? String()) ?? List<u8>()
     return public.verify(message.to_bytes(), signature)
+}
+
+// Older instances have no capability bit for Loops. Only their specific
+// validation error allows a device-only face, never a permissions failure.
+fn legacy_shape(e: Json) -> bool {
+    if str_at(e.copy(), "code") != some(String("bad_request")) { return false }
+    let message = str_at(e, "message") else return false
+    return message.starts_with("shape is one of {shape.NAMES.join(", ")}, drawn, or \"\" for the plain thread, not ")
+}
+
+@test
+fn a_legacy_shape_refusal_is_not_a_permission_failure() {
+    let e = Obj.new().s("code", String("bad_request")).s("message", String("shape is one of loop, coil, bow, heart, star, knot, snail, yarn, drawn, or \"\" for the plain thread, not Bun.")).done()
+    assert(legacy_shape(e.copy()))
+    assert(not legacy_shape(merge(e.copy(), Obj.new().s("code", String("not_allowed")).done())))
+    assert(not legacy_shape(merge(e, Obj.new().s("message", String("The drawing is too short.")).done())))
 }
 
 @test

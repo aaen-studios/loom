@@ -5,7 +5,7 @@ import SwiftUI
 // message at the end, and under it on one line what it waits on, what it's doing in its
 // colour, or what was said last (ListLine.swift). The pinned agents are cards over them.
 
-/// An agent's thread, in its shape or plain, sized to `width`.
+/// Saved drawings and strands stay intact, otherwise use the agent's Loop.
 struct AgentThread: View {
     @Environment(Session.self) private var session
     var agent: Agent
@@ -18,8 +18,7 @@ struct AgentThread: View {
             ShapeView(points: outline, mood: mood, color: P.thread(agent.color), snapped: model.finished[agent.id])
                 .frame(width: width, height: width * 0.8)
         } else {
-            ThreadView(mood: mood, color: P.thread(agent.color), snapped: model.finished[agent.id])
-                .frame(width: width, height: width * 0.5)
+            LoopFace(name: agent.face, color: agent.color, side: width, mood: mood, snapped: model.finished[agent.id])
         }
     }
 }
@@ -99,13 +98,14 @@ struct ListRowBody<Mark: View>: View {
     @ViewBuilder var mark: () -> Mark
 
     /// The room a row's mark has.
-    static var markWidth: CGFloat { 34 }
+    static var markWidth: CGFloat { 46 }
 
     var body: some View {
-        HStack(spacing: Tokens.Space.m + 2) {
+        HStack(spacing: Tokens.Space.m) {
             mark()
                 .frame(width: Self.markWidth, height: Self.markWidth)
-            VStack(alignment: .leading, spacing: 2) {
+                .background(tint.opacity(0.085), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(name)
                         .font(Fonts.ui(Tokens.PhoneSize.body, unread ? .semibold : .medium))
@@ -148,7 +148,7 @@ struct AgentRow: View {
         ListRowBody(name: agent.name, secluded: agent.isPrivate, line: model.listLine(agent), tint: P.thread(agent.color),
                     unread: model.unread(agent: agent.id),
                     askDot: model.askUnread(agent.id).map { a in model.agent(a).map { P.thread($0.color) } ?? P.ink }) {
-            AgentThread(agent: agent, width: 30)
+            AgentThread(agent: agent, width: 34)
         }
     }
 }
@@ -174,7 +174,7 @@ struct RoomRow: View {
 struct PinCard: View {
     @Environment(Session.self) private var session
     var agent: Agent
-    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 116
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 124
 
     /// How wide the thread is, and the room it has.
     static let threadWidth: CGFloat = 40
@@ -186,7 +186,7 @@ struct PinCard: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top) {
                 AgentThread(agent: agent, width: Self.threadWidth)
-                    .frame(width: Self.threadWidth, height: Self.threadWidth * 0.8, alignment: .topLeading)
+                    .frame(width: Self.threadWidth, height: Self.threadWidth, alignment: .topLeading)
                 Spacer(minLength: 0)
                 if unread { Circle().fill(tint).frame(width: 9, height: 9).padding(.top, 2) }
             }
@@ -203,7 +203,7 @@ struct PinCard: View {
         }
         .padding(Tokens.Space.m + 2)
         .frame(height: height)
-        .background(P.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(agent.isPrivate ? agent.name + ", secluded" : agent.name)

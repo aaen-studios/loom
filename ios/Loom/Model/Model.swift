@@ -17,8 +17,7 @@ struct Agent: Identifiable, Equatable, Sendable {
     var name: String
     var color: String
     var program: String
-    /// The shape its thread takes in the agent list: one of the eight that come with
-    /// loom (Tokens.ThreadShape), "drawn" for its drawing, or "" for the plain thread.
+    /// A Loop, a saved strand, "drawn" for its drawing, or "" for an automatic Loop.
     var shape = ""
     /// The one the person drew, as the instance smoothed it, in a box from -1 to 1.
     var drawing: [CGPoint] = []
@@ -37,13 +36,14 @@ struct Agent: Identifiable, Equatable, Sendable {
     /// person picked for it, by option id; the rest follow the defaults.
     var options: [ConfigOption] = []
     var config: [String: String] = [:]
+    var permission = ""
     /// Whether it's secluded: cut off from what the person's other agents share, and they
     /// from it (docs/agents.md, "Secluded agents"). A lock marks it in the list.
     var isPrivate = false
     /// Whether it runs in a sandbox, as every member's agent does.
     var isolated = false
 
-    /// The points its thread follows in the list, or nil for the plain thread.
+    /// The points its thread follows, or nil for a Loop.
     var outline: [CGPoint]? {
         if shape == "drawn" { return drawing.count > 1 ? drawing : nil }
         return Tokens.ThreadShape.all[shape]
@@ -1373,7 +1373,10 @@ struct Tool: Equatable, Sendable {
     /// What it's doing, or its title from an instance before the words.
     var doingWords: String { !doing.isEmpty ? doing : title.isEmpty ? "Using a tool" : title }
     /// What it did, or its title from an instance before the words.
-    var didWords: String { !did.isEmpty ? did : title.isEmpty ? "Used a tool" : title }
+    var didWords: String {
+        if status == "done" && !did.isEmpty { return did }
+        return title.isEmpty ? (name.isEmpty ? "Tool request" : name) : title
+    }
 }
 
 /// A message_agent call's message in the other agent's chat with the person, and its
@@ -1482,7 +1485,7 @@ enum Part: Equatable, Sendable {
 /// under one line that is the latest step. Files, plans, notices and words that ask the
 /// person something stay in view. A turn cut short keeps all it had in view, and so does
 /// a person's message.
-func parts(_ m: Message, tools: [Tool], thoughts: Bool = true) -> [Part] {
+func parts(_ m: Message, tools: [Tool], thoughts: Bool = true, waiting: Set<String> = []) -> [Part] {
     let n = m.blocks.count
     // A subagent's calls and words aren't the reply's: the phone leaves them out.
     let nested = insideACall(m)
@@ -1532,7 +1535,7 @@ func parts(_ m: Message, tools: [Tool], thoughts: Bool = true) -> [Part] {
     if m.live {
         let kept = all.filter(stays)
         let steps = all.filter { !stays($0) && !worded($0) }
-        let (words, icon) = workingLine(m, tools: tools)
+        let (words, icon) = workingLine(m, tools: tools, waiting: waiting)
         return layOut(m, kept) + [.fold(words: words, icon: icon, working: true, parts: layOut(m, steps))]
     }
     // In the order it came: what stays in view, and each run of steps between, folded
@@ -1811,7 +1814,7 @@ func unmarkStacked(_ text: String, _ stacked: [FileRef]) -> String {
 /// The step a running turn is on, in a line, with its kind of step when it's a call (""
 /// otherwise): the first line of what it last said, the tool it last called, or that
 /// it's thinking.
-private func workingLine(_ m: Message, tools: [Tool]) -> (String, String) {
+private func workingLine(_ m: Message, tools: [Tool], waiting: Set<String>) -> (String, String) {
     // While a subagent works, the line is its call, not what it says or does inside.
     let nested = insideACall(m)
     for (i, b) in m.blocks.enumerated().reversed() where !nested[i] {
@@ -1824,6 +1827,7 @@ private func workingLine(_ m: Message, tools: [Tool]) -> (String, String) {
             // A call while it runs; once it has ended, with nothing after it yet, the
             // agent is thinking about what it gave, though no thoughts stream.
             let t = tools.first { $0.call == b.call }
+            if let call = b.call, waiting.contains(call) { return ("Waiting for approval", t?.icon ?? "") }
             if let s = t?.status, ["done", "failed", "denied", "cancelled"].contains(s) { return (thinking, "think") }
             return ("\(t?.doingWords ?? "Using a tool")…", t?.icon ?? "")
         case "thought":
@@ -2307,6 +2311,9 @@ final class Model {
     var instance: String?
     /// Something to tell the person, once.
     var notice: String?
+    var profileDrafts: [String: AgentProfileDraft] = [:]
+    var brainPicker = BrainPickerState()
+    var catalogGeneration = 0
     /// What the update bar says: a newer loom on the App Store, or a newer server.
     var storeBar = StoreBar()
     /// Files for the next message.
@@ -2949,6 +2956,9 @@ final class Model {
     func take(_ f: JSON) {
         if emoji.take(f) || voiceFrame(f) || liveFrame(f) || computerFrame(f) || pcFrame(f) || spaceFrame(f) || countsFrame(f) { return }
         switch f["t"].text {
+        case "acp.changed":
+            programsWanted = true
+            catalogGeneration += 1
         case "core.conn":
             let state = f["state"].text
             if let s = f["server"].string, !s.isEmpty { server = s }
@@ -2968,8 +2978,13 @@ final class Model {
                 liveLost()
                 // What was sent on the connection that went is never answered.
                 roomCreateLost(nil)
+                for (key, draft) in profileDrafts where draft.saving != nil {
+                    profileDrafts[key]?.saving = nil
+                    profileDrafts[key]?.error = "Connection lost. Check your changes before retrying."
+                }
             }
             if state == "signed_out" {
+                profileDrafts = [:]
                 loggingIn = false
                 me = nil
                 // Drafts are the person's, and go when they're signed out.
@@ -3311,6 +3326,11 @@ final class Model {
     }
 
     private func result(_ f: JSON) {
+        if brainPicker.receive(f) { return }
+        if f["id"].text.hasPrefix("app.profile_") {
+            profileAnswered(f)
+            return
+        }
         if weftResult(f) || appResult(f) || liveResult(f) { return }
         if whatsNewResult(f) { return }
         if searchResult(f) { return }
@@ -3490,8 +3510,10 @@ final class Model {
         case .agents:
             agents = listed(items.map {
                 Agent(id: $0["id"].text, name: $0["name"].text, color: $0["color"].text, program: $0["acp_agent"].text, shape: $0["shape"].text, drawing: points($0["drawing"]), pinned: $0["pinned"].int, order: $0["order"].int, group: $0["group"].string, hidden: !$0["hidden"].isNull, instructions: $0["instructions"].text, forLine: $0["for"].text,
-                      options: $0["options"].array.map(ConfigOption.init), config: stringsOf($0["config"]), isPrivate: $0["private"].bool ?? false, isolated: $0["isolated"].bool ?? false)
+                      options: $0["options"].array.map(ConfigOption.init), config: stringsOf($0["config"]), permission: $0["permission"].text,
+                      isPrivate: $0["private"].bool ?? false, isolated: $0["isolated"].bool ?? false)
             })
+            profileDrafts = profileDrafts.filter { agent($0.key) != nil }
             if let s = selected, agent(s) == nil { select(nil) }
         case .conversations:
             let before = conversation

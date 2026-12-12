@@ -1,18 +1,17 @@
 import SwiftUI
 
 // The cards in a chat, all in one frame, as the desktop's `CardFrame`: the services it
-// reaches as badges, its title with the agent's thread beside it, where it goes in small
+// reaches as badges, its title, where it goes in small
 // mono, what loom knows it does in a pill, then its rows and its buttons. An agent's
 // `show_card`, loom's own cards, and the questions an agent waits on all use it.
 
-/// The frame every card in the chat shares. While it waits for the person, the agent's
-/// thread beside the title tugs and the edge takes the agent's colour.
+/// Interactive cards have a soft surface. Permission prompts keep a neutral edge.
 struct CardFrame<Content: View>: View {
     var title: String
     var sub = ""
     var lead: AnyView?
     var side: AnyView?
-    /// The agent's colour, for the thread beside the title, or none for no thread.
+    /// The agent's colour, for questions that wait on an answer.
     var tint: Color?
     var waits = false
     /// Its edge's colour, for a card that tints it by how it stands (a T3 thread's).
@@ -35,7 +34,8 @@ struct CardFrame<Content: View>: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.bubble, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let soft = waits && tint != nil && edge == nil
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
             if !title.isEmpty || lead != nil || side != nil {
                 // On a phone the title takes the head's width: with a line under it, what
@@ -48,7 +48,6 @@ struct CardFrame<Content: View>: View {
                                 .font(Fonts.ui(Tokens.PhoneSize.body, .semibold))
                                 .foregroundStyle(P.ink)
                                 .fixedSize(horizontal: false, vertical: true)
-                            if let tint { CardMark(tint: tint, waits: waits).padding(.top, 4) }
                         }
                         if !sub.isEmpty {
                             HStack(spacing: Tokens.Space.s) {
@@ -69,27 +68,14 @@ struct CardFrame<Content: View>: View {
         }
         .padding(Tokens.Space.l)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(P.cardFill, in: shape)
-        .overlay(shape.strokeBorder(edge ?? (waits ? (tint ?? P.cardEdge).opacity(0.4) : P.cardEdge), lineWidth: 1))
-        .shadow(color: .black.opacity(0.07), radius: 14, y: 8)
+        .background(soft ? (tint ?? .clear).opacity(0.075) : P.cardFill, in: shape)
+        .overlay(shape.strokeBorder(edge ?? (soft ? .clear : P.line), lineWidth: 1))
     }
 }
 
 extension CardFrame where Content == EmptyView {
     init(_ title: String, sub: String = "", lead: AnyView? = nil, side: AnyView? = nil, tint: Color? = nil, waits: Bool = false) {
         self.init(title, sub: sub, lead: lead, side: side, tint: tint, waits: waits) { EmptyView() }
-    }
-}
-
-/// The agent's thread beside a card's title: tugging while the card waits for the
-/// person, settled once it's answered.
-struct CardMark: View {
-    var tint: Color
-    var waits: Bool
-
-    var body: some View {
-        ThreadView(mood: waits ? .waiting : .idle, color: tint)
-            .frame(width: 26, height: 14)
     }
 }
 
@@ -480,7 +466,7 @@ struct CardButtonStyle: ButtonStyle {
     var half = Half.whole
 
     func makeBody(configuration: Configuration) -> some View {
-        let r = Tokens.Radius.button
+        let r: CGFloat = 13
         let shape = UnevenRoundedRectangle(
             topLeadingRadius: half == .trailing ? 0 : r, bottomLeadingRadius: half == .trailing ? 0 : r,
             bottomTrailingRadius: half == .leading ? 0 : r, topTrailingRadius: half == .leading ? 0 : r, style: .continuous)
@@ -488,7 +474,7 @@ struct CardButtonStyle: ButtonStyle {
             .font(Fonts.ui(Tokens.PhoneSize.small, .medium))
             .lineLimit(1)
             .padding(.horizontal, half == .trailing ? Tokens.Space.s + 1 : Tokens.Space.m + 2)
-            .frame(minHeight: Tokens.Control.button)
+            .frame(minHeight: 40)
             .foregroundStyle(primary ? P.buttonInk : P.ink)
             .background {
                 shape
@@ -564,7 +550,7 @@ struct CardView: View {
         case "shop_install": ShopInstallCardView(card: card)
         case "shop_publish": ShopPublishCardView(card: card)
         case "form": FormCard(card: card, tint: tint)
-        case "draft": DraftCard(card: card)
+        case "draft": DraftCard(card: card, tint: tint)
         case "run_failed": RunFailedCard(card: card)
         case "access": AccessCard(card: card, tint: tint)
         case "loom_bug": LoomBugCard(card: card)
@@ -776,25 +762,24 @@ struct Knot: View {
         Canvas { ctx, size in
             let k = min(size.width, size.height) / 32
             ctx.scaleBy(x: k, y: k)
-            let style = StrokeStyle(lineWidth: 3.12, lineCap: .round, lineJoin: .round)
+            let style = StrokeStyle(lineWidth: 3.95, lineCap: .round, lineJoin: .round)
             var rising = Path()
-            rising.move(to: CGPoint(x: 5.8, y: 26.25))
-            rising.addLine(to: CGPoint(x: 11.2, y: 26.25))
-            rising.addCurve(to: CGPoint(x: 23.2, y: 13.65), control1: CGPoint(x: 19.6, y: 26.25), control2: CGPoint(x: 23.2, y: 19.05))
-            rising.addCurve(to: CGPoint(x: 16, y: 5.25), control1: CGPoint(x: 23.2, y: 8.25), control2: CGPoint(x: 19.6, y: 5.25))
-            rising.addCurve(to: CGPoint(x: 8.8, y: 13.65), control1: CGPoint(x: 12.4, y: 5.25), control2: CGPoint(x: 8.8, y: 8.25))
-            var gap = Path()
-            gap.move(to: CGPoint(x: 11.3, y: 21.46))
-            gap.addCurve(to: CGPoint(x: 20.8, y: 26.25), control1: CGPoint(x: 13.31, y: 24.25), control2: CGPoint(x: 16.51, y: 26.25))
-            gap.addLine(to: CGPoint(x: 23.6, y: 26.25))
+            rising.move(to: CGPoint(x: 5.4, y: 25.55))
+            rising.addLine(to: CGPoint(x: 8, y: 25.55))
+            rising.addCurve(to: CGPoint(x: 23.6, y: 13), control1: CGPoint(x: 14.4, y: 25.55), control2: CGPoint(x: 23.6, y: 19.7))
             var falling = Path()
-            falling.move(to: CGPoint(x: 8.8, y: 13.65))
-            falling.addCurve(to: CGPoint(x: 20.8, y: 26.25), control1: CGPoint(x: 8.8, y: 19.65), control2: CGPoint(x: 13, y: 26.25))
-            falling.addLine(to: CGPoint(x: 26.2, y: 26.25))
+            falling.move(to: CGPoint(x: 23.6, y: 13))
+            falling.addCurve(to: CGPoint(x: 16, y: 5.5), control1: CGPoint(x: 23.6, y: 8.6), control2: CGPoint(x: 20.55, y: 5.5))
+            falling.addCurve(to: CGPoint(x: 8.4, y: 13), control1: CGPoint(x: 11.45, y: 5.5), control2: CGPoint(x: 8.4, y: 8.6))
+            var gap = Path()
+            gap.move(to: CGPoint(x: 8.4, y: 13))
+            gap.addCurve(to: CGPoint(x: 24, y: 25.55), control1: CGPoint(x: 8.4, y: 19.7), control2: CGPoint(x: 17.6, y: 25.55))
+            gap.addLine(to: CGPoint(x: 26.6, y: 25.55))
+            falling.addPath(gap)
             ctx.drawLayer { layer in
                 layer.stroke(rising, with: .color(P.ink), style: style)
                 layer.blendMode = .destinationOut
-                layer.stroke(gap, with: .color(.black), style: StrokeStyle(lineWidth: 6.72, lineCap: .round))
+                layer.stroke(gap, with: .color(.black), style: StrokeStyle(lineWidth: 7.25, lineCap: .round))
             }
             ctx.stroke(falling, with: .color(P.ink), style: style)
         }
@@ -1430,10 +1415,10 @@ struct FormCard: View {
                 if !card.error.isEmpty {
                     Text(card.error).font(Fonts.small).foregroundStyle(P.bad)
                 }
-                Flow {
-                    Button(card.sending ? "Sending…" : "Send") { send() }.buttonStyle(CardButtonStyle(primary: true))
-                }
-                .padding(.top, Tokens.Space.xs)
+                Button(card.sending ? "Sending…" : "Send") { send() }
+                    .buttonStyle(CardButtonStyle(primary: true))
+                    .disabled(card.sending)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
     }
@@ -1478,13 +1463,26 @@ struct FormCard: View {
                 }
             }
         default:
-            VStack(alignment: .leading, spacing: Tokens.Space.s) {
-                label(f)
-                TextField(f.placeholder, text: Binding(get: { typed[k] ?? f.startText }, set: { typed[k] = $0 }))
-                    .keyboardType(f.kind == "number" ? .decimalPad : .default)
-                    .boxed()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Tokens.Space.m) {
+                    label(f).fixedSize()
+                    input(k, f).frame(minWidth: 126)
+                }
+                VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                    label(f)
+                    input(k, f)
+                }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(P.cardFill, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         }
+    }
+
+    private func input(_ k: Int, _ f: FormField) -> some View {
+        TextField(f.placeholder, text: Binding(get: { typed[k] ?? f.startText }, set: { typed[k] = $0 }))
+            .keyboardType(f.kind == "number" ? .decimalPad : .default)
+            .accessibilityLabel(f.label)
     }
 
     private func pick(_ k: Int, _ value: JSON) {
@@ -1640,11 +1638,12 @@ struct ApprovalCard: View {
             CardFrame(
                 title, sub: shown.place,
                 lead: AnyView(Group {
-                    if shown.badges.isEmpty { CardIcon(icon: icon, tint: tint) } else { Badges(badges: shown.badges) }
-                }),
-                side: shown.effectWords.isEmpty ? nil : AnyView(EffectPill(kind: shown.effect, words: shown.effectWords)),
-                tint: tint, waits: true
+                    if shown.badges.isEmpty { CardIcon(icon: icon, tint: P.ink) } else { Badges(badges: shown.badges) }
+                })
             ) {
+                if !shown.effectWords.isEmpty {
+                    Text(shown.effectWords).font(Fonts.caption).foregroundStyle(approval.risky ? P.warn : P.ink2)
+                }
                 if !shown.steps.isEmpty {
                     CardSteps(steps: shown.steps, more: shown.stepsMore)
                 }
@@ -1665,7 +1664,7 @@ struct ApprovalCard: View {
                         if approval.risky {
                             HoldButton { answer(true) }
                         } else {
-                            Button(approval.yes ?? "Allow") { answer(true) }
+                            Button(approval.yes ?? "Allow once") { answer(true) }
                                 .buttonStyle(CardButtonStyle(primary: true, half: approval.canAlways ? .leading : .whole))
                         }
                         if approval.canAlways && !approval.risky {

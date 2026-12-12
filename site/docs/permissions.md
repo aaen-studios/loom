@@ -4,7 +4,7 @@ Three things decide what an agent may do: its permission mode, your rules, and w
 
 ## Permission modes
 
-Each agent has a permission mode, set on its edit page under **Brain**, or on the Defaults page for every agent that doesn't set its own ([Agents and keys](agents.md#agent-defaults)):
+On desktop, open **Edit agent**, then **Permissions**. Under **Ask before acting**, pick **Always**, **When risky** or **Never**. **Use default** follows the mode on the Defaults page ([Agents and keys](agents.md#agent-defaults)):
 
 - **Asks first** (`ask`): every request comes to you, apart from a tool call that only looks something up, such as searching for a tool or listing your connected accounts. New agents start here.
 - **Asks when it's risky** (`auto`): loom allows what only looks (reading, searching, thinking and fetching) and asks about the rest.
@@ -14,7 +14,9 @@ Whatever the mode, some things always ask: sending, paying, deleting, letting pe
 
 A routine's run asks nothing. Where it would ask, it stops, failed, and you get a notification saying what it needed.
 
-A question comes as a card in the chat. It says what the agent wants to do in plain words, with the badge of each service it reaches, and the server and tool under it. A pill says what loom knows the call does, such as **Only reads**, **Can change** or **Deletes**. A call that runs several tools lists each as a step, and the agent's reason, when it gave one, is under them. **Details** shows everything the call was given. **Allow** lets this one call go, and the arrow beside it has **Always allow**, where that's offered, which makes a rule. **Deny** stops it.
+A question comes as a card in the chat. A command shows who wants to run it and the command itself. For a service, the card shows its badge, the server and tool, and what loom knows the call does, such as **Only reads**, **Can change** or **Deletes**. A call that runs several tools lists each as a step, with the agent's reason underneath when it gave one. **Details** shows the full arguments when they don't fit.
+
+**Allow once** on desktop (**Allow** on iPhone) lets this one call go. Where offered, the arrow beside it opens **Always allow**, which also allows future calls of that kind. **Deny** stops the call.
 
 Something that can't be undone says **Risky** in red, or **Deletes**: deleting, changing an agent's permission mode, moving the instance, or a command that deletes a folder, wipes a disk, throws away git history or drops tables. For those, press and hold **Allow** until it fills, about a second; on the desktop, Tab to it and hold Enter or Space instead. A click only says to hold it, and there's no Always allow.
 
@@ -54,7 +56,7 @@ Under the rules, **What if** asks the instance what an action would get, without
 
 The owner's agents run as the instance's own user, which can read everything on the instance. Members' agents always run in a sandbox of their own ([People](people.md#where-their-agents-run)). You can put any of your own agents in one too.
 
-On the agent's edit page, under **Runs**, turn on **Isolated**. The agent then runs in a sandbox, apart from the instance's files and your other agents, on your own program settings.
+On the agent's edit page, under **Permissions**, turn on **Isolated**. The agent then runs in a sandbox, apart from the instance's files and your other agents, on your own program settings.
 
 An isolated agent's **Network** is one of:
 
