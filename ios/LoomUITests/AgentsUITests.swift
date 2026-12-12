@@ -30,7 +30,7 @@ final class AgentsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 5))
         shot(app, "Devin agent default")
         app.buttons["Save"].tap()
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
 
     func testEditFromTheListKeepsDraftAndReturnsToList() {
@@ -49,14 +49,19 @@ final class AgentsUITests: XCTestCase {
         shot(app, "agent brain")
         app.segmentedControls.buttons["Permissions"].tap()
         shot(app, "agent permissions")
-        app.navigationBars["Builder"].swipeDown()
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        // A short flick can leave the sheet covering a row that still exists.
+        let bar = app.navigationBars["Builder"]
+        let start = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
         row.press(forDuration: 1)
         app.buttons["Edit agent"].tap()
         XCTAssertTrue(app.buttons["Moss character"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Moss character"].isSelected)
         app.buttons["Save"].tap()
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertFalse(app.textViews["Message"].exists)
     }
 
