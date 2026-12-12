@@ -15051,6 +15051,10 @@ ACTA_KEY=secret:ACTA_KEY",
             .filter(|_| self.model.room_open().is_none())
             .map(|a| self.composer_tools(a, window, cx));
         let picker_open = self.emoji_ui.picker.is_some();
+        // Leave the textarea room for words even beside the rail in a tiled window.
+        let compact = self.chat_width(window) < 400.;
+        let gutter = if compact { space::M } else { space::XL };
+        let control_w = px(if compact { 30. } else { control::ICON_COMPOSER });
         let mut composer = Some(
             div()
                 .w_full()
@@ -15065,7 +15069,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         .flex()
                         .flex_col()
                         .gap(px(space::S))
-                        .px(px(10.))
+                        .px(px(if compact { 6. } else { 10. }))
                         .py(px(6.))
                         .bg(p.bg)
                         .border_1()
@@ -15124,7 +15128,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                 .w_full()
                                 .flex()
                                 .items_end()
-                                .gap(px(space::S))
+                                .gap(px(if compact { 0. } else { space::S }))
                                 .child(
                                     div().flex_none().child(
                                         div()
@@ -15132,6 +15136,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                             .role(Role::Button)
                                             .aria_label("Attach, skills and routines")
                                             .size(px(control::ICON_COMPOSER))
+                                            .w(control_w)
                                             .flex()
                                             .items_center()
                                             .justify_center()
@@ -15166,7 +15171,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                         .relative()
                                         // The textarea pads its words itself: back over the
                                         // gap, the clip sits as far from them as from the edge.
-                                        .ml(px(-space::S))
+                                        .when(!compact, |d| d.ml(px(-space::S)))
                                         .text_size(px(size::COMPOSER))
                                         // Before the textarea's own Paste, which would
                                         // paste a copied file as its path.
@@ -15330,10 +15335,10 @@ ACTA_KEY=secret:ACTA_KEY",
                                             d.child(self.suggestion_ghost(words))
                                         }),
                                 )
-                                .when_some(emoji_button, |d, b| d.child(b))
+                                .when_some(emoji_button, |d, b| d.child(b.w(control_w)))
                                 // Dictation: loom's own, into the composer at the caret; then the
                                 // main button, voice mode, Send or Stop.
-                                .child(self.composer_mic(cx))
+                                .child(self.composer_mic(cx).w(control_w))
                                 .child(self.composer_main(main, cx)),
                         )
                         .when(self.recording(), |d| d.child(self.recording_strip(cx))),
@@ -15385,10 +15390,16 @@ ACTA_KEY=secret:ACTA_KEY",
                     // has faded by then (`greeting`); this keeps anything else off it.
                     .when(lift > 0.0, |d| d.overflow_hidden())
                     .child(if empty && !in_task {
-                        self.hero(agent.as_ref(), composer.take(), cx)
-                            .relative()
-                            .top(px(-lift))
-                            .into_any_element()
+                        self.hero(
+                            agent.as_ref(),
+                            composer.take(),
+                            self.chat_width(window) - 2. * gutter,
+                            cx,
+                        )
+                        .px(px(gutter))
+                        .relative()
+                        .top(px(-lift))
+                        .into_any_element()
                     } else {
                         let list_at = self.list_at.clone();
                         div()
@@ -15461,7 +15472,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         .w_full()
                         .flex()
                         .justify_center()
-                        .px(px(space::XL))
+                        .px(px(gutter))
                         .pb(px(14.))
                         .pt(px(space::XS))
                         .child(c),
@@ -16658,6 +16669,7 @@ ACTA_KEY=secret:ACTA_KEY",
         &mut self,
         agent: Option<&model::Agent>,
         composer: Option<Div>,
+        room: f32,
         cx: &mut Context<Self>,
     ) -> Div {
         // An empty group chat: its members' threads woven, and its name.
@@ -16684,37 +16696,81 @@ ACTA_KEY=secret:ACTA_KEY",
         let since = opened
             .checked_duration_since(Instant::now())
             .map_or(opened.elapsed().as_secs_f32(), |wait| -wait.as_secs_f32());
-        let mut chips = div().flex().flex_wrap().justify_center().gap(px(space::S));
-        for (i, ask) in SUGGESTIONS.iter().enumerate() {
-            // The suggestions come in one after another.
-            let x = ((since - 0.35 - 0.1 * i as f32) / 0.35).clamp(0.0, 1.0);
-            chips = chips.child(appear(
+        let phone = self.model.agents.len() == 1 && !typing;
+        let stacked = room < if phone { 640. } else { 480. };
+        let mut actions = div()
+            .flex()
+            .w_full()
+            .max_w(px(if stacked { 360. } else { space::COLUMN - 32. }))
+            .items_center()
+            .when(stacked, |d| d.flex_col());
+        for (i, (label, icon, prompt)) in [
+            ("What can you do?", Ico::Lightbulb, Some("What can you do?")),
+            (
+                "Plan my week",
+                Ico::CalendarDays,
+                Some("Plan my week with me"),
+            ),
+            (
+                "Morning check-in",
+                Ico::Sun,
+                Some("Check something for me every morning"),
+            ),
+            ("Add your phone", Ico::Smartphone, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if prompt.is_none() && !phone {
+                continue;
+            }
+            let x = if cx.reduce_motion() {
+                1.
+            } else {
+                ((since - 0.35 - 0.1 * i as f32) / 0.35).clamp(0.0, 1.0)
+            };
+            let opacity = x * x * (3.0 - 2.0 * x);
+            if i > 0 {
+                actions = actions.child(
+                    div()
+                        .flex_none()
+                        .when(stacked, |d| d.w_full().h(px(1.)))
+                        .when(!stacked, |d| d.w(px(1.)).h(px(14.)))
+                        .bg(p.line)
+                        .opacity(opacity),
+                );
+            }
+            actions = actions.child(appear(
                 div()
-                    .id(("ask", i))
-                    .px(px(space::L))
-                    .py(px(space::S))
-                    .rounded(px(radius::CHIP))
-                    .border_1()
-                    .border_color(p.line_strong)
-                    .text_size(px(size::SMALL))
+                    .id(("first-action", i))
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .flex()
+                    .items_center()
+                    .gap(px(space::S))
+                    .h(px(if stacked { 38. } else { 32. }))
+                    .when(stacked, |d| d.w_full().px(px(10.)))
+                    .when(!stacked, |d| d.flex_1().justify_center())
+                    .rounded(px(radius::BUTTON))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(p.ink_2)
                     .cursor_pointer()
                     .soft_hover(transparent_black(), p.hover, Some((p.ink_2, p.ink)))
-                    .child(*ask)
+                    .child(Icon::new(icon).small().text_color(tint))
+                    .child(label)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.composer.update(cx, |s, cx| {
-                            s.set_value(*ask, window, cx);
-                            s.focus(window, cx);
-                        });
+                        if let Some(ask) = prompt {
+                            this.composer.update(cx, |s, cx| {
+                                s.set_value(ask, window, cx);
+                                s.focus(window, cx);
+                            });
+                        } else {
+                            this.open(Screen::AddDevice, cx);
+                        }
                     })),
-                x * x * (3.0 - 2.0 * x),
+                opacity,
             ));
-        }
-        if self.model.agents.len() == 1 && !typing {
-            chips = chips.child(
-                self.small_button("first-phone", "Add your phone", false)
-                    .on_click(cx.listener(|this, _, _, cx| this.open(Screen::AddDevice, cx))),
-            );
         }
         div()
             .flex_1()
@@ -16724,7 +16780,6 @@ ACTA_KEY=secret:ACTA_KEY",
             .items_center()
             .justify_center()
             .gap(px(space::XL))
-            .px(px(space::XL))
             .pb(px(60.0))
             .child(self.greeting(
                 Greeting::Line,
@@ -16745,7 +16800,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 // chat width is.
                 d.child(div().w_full().max_w(px(space::COLUMN)).child(c))
             })
-            .child(chips)
+            .child(actions.mt(px(-12.)))
     }
 
     /// A new agent: the same steps as the first one, with a way back.
@@ -16880,27 +16935,16 @@ ACTA_KEY=secret:ACTA_KEY",
             })
     }
 
-    /// The agent's colours and its shape, on one line `room` pixels wide under its
-    /// thread at the top of its edit panel: as many of loom's colours as fit, always
-    /// with the one it has, its own colour, a line, and at the end its shape.
+    /// Keep the colour wheel and Draw reachable even in a docked editor.
     fn look_picker(&self, room: f32, cx: &mut Context<Self>) -> Div {
-        // Each control is a square with a gap after it; the line sits in what's left
-        // over between the colours and the shape.
-        let slots = ((room + space::XS) / (control::ICON + space::XS)).floor() as usize;
-        let colors = slots.saturating_sub(2).clamp(4, THREAD_COLORS.len());
+        let slots = ((room - 80.) / (control::ICON + space::XS)).floor() as usize;
+        let colors = slots.saturating_sub(1).clamp(1, THREAD_COLORS.len());
         div()
             .flex()
             .items_center()
             .justify_between()
             .child(self.color_picker(colors, cx))
-            .child(
-                div()
-                    .w(px(1.0))
-                    .h(px(18.0))
-                    .flex_none()
-                    .bg(self.p.line_strong),
-            )
-            .child(self.shape_picker(cx))
+            .child(self.shape_picker(room, cx))
     }
 
     /// The agent's colours: `fit` of loom's, the one it has among them, and its own,
@@ -17087,11 +17131,8 @@ ACTA_KEY=secret:ACTA_KEY",
         row.child(own_slot)
     }
 
-    /// The agent's shape (docs/architecture.md, "Its shape"): a button with its thread in the shape
-    /// it has, moving as it does, which opens the shapes: the plain thread and the
-    /// eight that come with loom, and under them a pad that shows its drawing, picks
-    /// it with a click, and takes a new one in one stroke.
-    fn shape_picker(&self, cx: &mut Context<Self>) -> Div {
+    /// Characters are already in Profile. Draw keeps the pad, Automatic and the strands.
+    fn shape_picker(&self, room: f32, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let Some(agent) = self
             .model
@@ -17103,31 +17144,26 @@ ACTA_KEY=secret:ACTA_KEY",
             return div();
         };
         let tint = thread::color(&agent.color, p.dark);
-        let mood = self.model.mood(&agent.id);
+        let wash = motion::mix(p.bg, tint, 0.11);
         let button = div()
             .id("edit-shape")
-            .size(px(control::ICON))
+            .role(Role::Button)
+            .aria_label("Draw")
+            .w(px(76.))
+            .h(px(32.))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
+            .gap(px(6.))
             .rounded(px(radius::BUTTON))
-            .border_2()
-            .border_color(if self.shape_open {
-                p.ink_2
-            } else {
-                p.line_strong
-            })
+            .text_size(px(13.))
+            .text_color(motion::mix(p.ink, tint, 0.64))
+            .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .soft_hover(transparent_black(), p.hover, None)
-            .child(crate::loops::agent(
-                &agent,
-                mood,
-                tint,
-                (control::ICON - 8., 22.),
-                self.model.finished_at(&agent.id),
-            ))
-            .when(!self.shape_open, |d| d.tooltip(tip("Shape")))
+            .soft_hover(wash, motion::mix(p.bg, tint, 0.19), None)
+            .child(Icon::new(Ico::Pencil).small())
+            .child("Draw")
             .on_click(cx.listener(|this, _, _, cx| {
                 // The click that closed it, outside it, doesn't open it again.
                 if this
@@ -17137,6 +17173,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     return;
                 }
                 this.shape_open = !this.shape_open;
+                this.draw_drag = false;
                 this.draw_stroke.clear();
                 cx.notify();
             }));
@@ -17144,47 +17181,60 @@ ACTA_KEY=secret:ACTA_KEY",
         if !self.shape_open {
             return slot;
         }
-        const TILE: f32 = 44.0;
-        const COLUMNS: usize = 6;
-        let wide = TILE * COLUMNS as f32 + space::XS * (COLUMNS - 1) as f32;
+        let wide = (room - 24.).clamp(234., 342.);
+        let height = (wide * 0.82).min((self.window_h - 110.).max(120.));
         let mut shapes = vec![("", "Automatic")];
-        shapes.extend(crate::loops::NAMES.map(|name| (name, name)));
         for (name, title) in crate::tokens::thread_shape::NAMES.iter().zip(SHAPE_TITLES) {
             shapes.push((name, title));
         }
-        let mut grid = div().w(px(wide)).flex().flex_wrap().gap(px(space::XS));
+        let tile = (wide / shapes.len() as f32).min(34.);
+        let mut grid = div().w(px(wide)).flex().justify_between();
         for (name, title) in shapes {
             let picked = agent.shape == name;
             grid = grid.child(
                 div()
                     .id(SharedString::from(format!("edit-shape-{name}")))
-                    .size(px(TILE))
+                    .role(Role::Button)
+                    .aria_label(title)
+                    .size(px(tile))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded(px(radius::BUTTON))
-                    .border_2()
-                    .border_color(if picked { p.ink_2 } else { transparent_black() })
+                    .border_1()
+                    .border_color(if picked {
+                        motion::mix(p.bg, tint, 0.36)
+                    } else {
+                        transparent_black()
+                    })
                     .cursor_pointer()
-                    .soft_hover(transparent_black(), p.hover, None)
+                    .soft_hover(
+                        if picked { wash } else { transparent_black() },
+                        p.hover,
+                        None,
+                    )
                     .child(if name.is_empty() {
                         let mut automatic = agent.clone();
                         automatic.shape.clear();
-                        crate::loops::agent(&automatic, Mood::Idle, tint, (30., 30.), None)
-                    } else if crate::loops::NAMES.contains(&name) {
-                        crate::loops::face(name, Mood::Idle, tint, (30., 30.), None)
+                        crate::loops::agent(
+                            &automatic,
+                            Mood::Idle,
+                            tint,
+                            (tile - 5., tile - 5.),
+                            None,
+                        )
                     } else {
                         thread::strand(
                             format!("pick-{}-{name}", agent.id),
                             Mood::Idle,
                             tint,
                             model::outline_of(name, &agent.drawing),
-                            TILE - 14.,
+                            tile - 7.,
                             8.,
                             None,
                         )
                     })
-                    .tooltip(tip(title))
+                    .when(!self.draw_drag, |d| d.tooltip(tip(title)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(f) = this.model.set_shape(name) {
                             this.send(f);
@@ -17195,7 +17245,6 @@ ACTA_KEY=secret:ACTA_KEY",
         }
         // The pad: its drawing while nothing's being drawn, the stroke as it's drawn,
         // and a pencil while there's neither.
-        const PAD_H: f32 = 96.0;
         let bounds = self.draw_bounds.clone();
         let stroke = self.draw_stroke.clone();
         let drawing = agent.drawing.clone();
@@ -17237,28 +17286,45 @@ ACTA_KEY=secret:ACTA_KEY",
         };
         let pad = div()
             .id("edit-draw-pad")
+            .aria_label("Draw a shape")
             .relative()
             .w(px(wide))
-            .h(px(PAD_H))
+            .h(px(height))
             .flex()
             .items_center()
             .justify_center()
             .rounded(px(radius::BUTTON))
-            .bg(p.bubble)
-            .border_2()
-            .border_color(if picked { p.ink_2 } else { transparent_black() })
+            .bg(motion::mix(p.bg, p.ink_3, 0.065))
+            .border_1()
+            .border_color(if picked {
+                motion::mix(p.bg, tint, 0.36)
+            } else {
+                transparent_black()
+            })
             .cursor_crosshair()
             .when(empty, |d| {
                 d.child(Icon::new(Ico::Pencil).text_color(p.ink_3))
             })
-            .when(!empty, |d| d.tooltip(tip("Its drawing")))
-            .when(empty, |d| d.tooltip(tip("Draw one")))
             .child(
                 canvas(
                     move |b, _, _| bounds.set(Some(b)),
                     move |b, _, window, _| {
                         let (x0, y0) = (b.origin.x.as_f32(), b.origin.y.as_f32());
                         let (w, h) = (b.size.width.as_f32(), b.size.height.as_f32());
+                        let dot = p.ink_3.opacity(0.25);
+                        for col in 1..(w / 14.) as i32 {
+                            for row in 1..(h / 14.) as i32 {
+                                let x = x0 + w % 14. / 2. + col as f32 * 14.;
+                                let y = y0 + h % 14. / 2. + row as f32 * 14.;
+                                window.paint_quad(
+                                    fill(
+                                        Bounds::new(point(px(x), px(y)), size(px(1.5), px(1.5))),
+                                        dot,
+                                    )
+                                    .corner_radii(px(0.75)),
+                                );
+                            }
+                        }
                         let (line, colour): (Vec<(f32, f32)>, Hsla) = if !stroke.is_empty() {
                             (stroke.iter().map(|(x, y)| (x0 + x, y0 + y)).collect(), tint)
                         } else {
@@ -17316,10 +17382,10 @@ ACTA_KEY=secret:ACTA_KEY",
         let popup = div()
             .occlude()
             .mt(px(space::XS))
-            .p(px(space::S))
+            .p(px(12.))
             .flex()
             .flex_col()
-            .gap(px(space::S))
+            .gap(px(10.))
             .menu_look(p)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.shape_open = false;
@@ -17327,14 +17393,15 @@ ACTA_KEY=secret:ACTA_KEY",
                 this.shape_closed_at = Some(Instant::now());
                 cx.notify();
             }))
-            .child(grid)
-            .child(pad);
+            .child(pad)
+            .child(grid);
         slot = slot.child(
-            div()
-                .absolute()
-                .top(px(control::ICON))
-                .right_0()
-                .child(deferred(anchored().anchor(Anchor::TopRight).child(popup))),
+            div().absolute().top(px(32.)).right_0().child(deferred(
+                anchored()
+                    .anchor(Anchor::TopRight)
+                    .snap_to_window_with_margin(px(space::S))
+                    .child(popup),
+            )),
         );
         slot
     }
@@ -35408,13 +35475,6 @@ const PRIVATE_NOT_HERE: &str = "This computer can't keep an agent to its own fol
 /// The Secluded switch's tooltip's heading: the switch is for the agent, not the name
 /// beside it (LOO-494).
 const PRIVATE_WHOLE: &str = "The whole agent, not its name";
-
-/// What a new chat offers to ask, under the composer.
-const SUGGESTIONS: [&str; 3] = [
-    "What can you do?",
-    "Plan my week with me",
-    "Check something for me every morning",
-];
 
 /// A tool's name as the person reads it: `show_card` is "Show card". Anything already in
 /// words, with a space in it or no underscore, is left as it is.

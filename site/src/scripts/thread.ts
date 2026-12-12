@@ -10,6 +10,8 @@ import shapes from '../../../design/generated/shapes.json';
 import contours from '../../../design/loops.json';
 
 export const characters = Object.keys(contours);
+export const strands = Object.keys(shapes);
+export type Look = string | number[][];
 
 export function automaticFace(name: string) {
 	return characters.find(c => c.toLowerCase() === name.toLowerCase()) ??
@@ -30,6 +32,11 @@ export function loopPath(name: string, beat: number, shut: boolean, large = fals
 		return shut ? `M${x - 4.5} 0q4.5 5.5 9 0` : `M${x} -4.1v8.2`;
 	}).join('');
 	return `${path}M-30 8${tail}${eyes}`;
+}
+
+export function lookPath(look: Look, large = false, beat = 0, shut = false) {
+	const points = typeof look === 'string' ? shapes[look as Shape] : look;
+	return points ? `M${points.map(([x,y]) => `${x * 41} ${y * 41}`).join('L')}` : loopPath(look as string,beat,shut,large);
 }
 
 export type Mood = 'idle' | 'thinking' | 'writing' | 'tool' | 'waiting' | 'failed';
@@ -203,8 +210,13 @@ export class Thread {
 		return this.to;
 	}
 
-	character(name: string) {
-		this.svg.dataset.loop = name;
+	character(look: Look) {
+		this.svg.dataset.loop = typeof look === 'string' ? look : 'drawn';
+		const points = typeof look === 'string' ? shapes[look as Shape] : look;
+		this.outline = points ? finer(points) : undefined;
+		this.fitted = undefined;
+		this.svg.setAttribute('viewBox', points ? `0 0 ${this.w} ${this.h}` : '-50 -50 100 100');
+		if (!points) this.stroke(6.8);
 		this.draw(now());
 	}
 
@@ -229,6 +241,7 @@ export class Thread {
 	/** A new colour (one of the tokens' thread colours). */
 	tint(color: string) {
 		this.color = color;
+		this.svg.dataset.color = color;
 		this.path.style.stroke = `var(--thread-${color})`;
 	}
 
@@ -248,7 +261,7 @@ export class Thread {
 	draw(clock: number) {
 		const still = reduced?.matches ?? false;
 		const t = still ? 1.7 : clock;
-		if (this.svg.dataset.loop) {
+		if (this.svg.dataset.loop && !this.outline) {
 			const speed = this.to === 'thinking' ? 2.9 : 7;
 			const active = this.to !== 'idle' || clock - this.pluckAt < 1;
 			const beat = still || !active ? 0 : Math.sin(speed * t);

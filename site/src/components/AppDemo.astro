@@ -495,8 +495,18 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			{[['skills','Skills'],['files','Files'],['connections','Connections'],['activity','Activity']].map(([page,title]) =>
 				<div data-pane={page} hidden><h3>{title}</h3><div class="folio-grid"><div data-example={page}></div></div></div>)}
 			<div data-pane="agent" hidden>
-				<small data-face-note hidden></small>
 				<div class="profile-look"><div data-portrait></div><div data-characters></div></div>
+				<div class="profile-tools">
+					<div data-swatches></div>
+					<button type="button" data-draw aria-expanded="false"><svg class="i" viewBox="0 0 24 24" set:html={ICON.pencil}/>Draw</button>
+				</div>
+				<div data-draw-menu hidden>
+					<svg data-pad role="img" aria-label="Draw a shape" viewBox="0 0 342 280">
+						<g transform="translate(163 132) scale(.67)" class="i" set:html={ICON.pencil}/>
+						<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+					</svg>
+					<div data-strands></div>
+				</div>
 				<div class="profile-fields">
 					<label>Name<input data-edit-name autocomplete="off" /></label>
 					<label>Role<input data-edit-role maxlength="200" placeholder="Keeps money and bills" autocomplete="off" /></label>
@@ -987,6 +997,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		</div>
 
 		<div class="composer-wrap">
+			<div data-greeting hidden>
+				<svg viewBox="-55 -50 110 100" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+				<b></b>
+			</div>
 			<div class="composer-tools">
 				<button type="button" class="chip brain" aria-label="Model and effort">
 					{claude?.icon && <span class="brain-icon" title={claude.name} style={`--icon: url(${claude.icon})`} />}
@@ -1072,6 +1086,12 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					<svg class="bobbin" viewBox="0 0 74 52" aria-hidden="true" set:html={BOBBIN}/>
 					<time>0:00</time><button type="button" data-discard>Discard</button><button type="button" data-pause>Pause</button><button type="button" data-keep>Keep text</button>
 				</div>
+			</div>
+			<div data-starters hidden>
+				<button type="button" data-ask="What can you do?"><svg class="i" viewBox="0 0 24 24"><path d="M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9ZM10 21h4"/></svg>What can you do?</button>
+				<button type="button" data-ask="Plan my week with me"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4m8-4v4M3 10h18M8 14h.1m4 0h.1m4 0h.1M8 17h.1m4 0h.1"/></svg>Plan my week</button>
+				<button type="button" data-ask="Check something for me every morning"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg>Morning check-in</button>
+				<button type="button" data-panel="phone"><svg class="i" viewBox="0 0 24 24" set:html={STEP.device}/>Add your phone</button>
 			</div>
 		</div>
 		<div class="live" data-live>
@@ -1925,7 +1945,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		width: 31px;
 		height: 31px;
 	}
-	.app.railed:not(.in-room):not(.in-moss) .agent.on,
+	.app.railed:not(.in-room):not(.in-moss):not(.in-new) .agent.on,
+	.app.railed.in-new .side [aria-current=true],
 	.app.railed.in-moss .agent[data-agent='Moss'] {
 		background: color-mix(in srgb, var(--tint) 13%, var(--bg));
 	}
@@ -4765,6 +4786,28 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.composer-wrap {
 		padding: 4px 24px 14px;
 		flex: none;
+		container-type: inline-size;
+	}
+	.app.in-new .msgs.mine, .app.starting .chat { display:none; }
+	.app.in-new .side [data-agent].on { background:none; }
+	.app.in-new .side [aria-current=true] { background:var(--active); }
+	.app.starting .composer-wrap { margin:auto 0; overflow:auto; max-height:calc(100% - 58px); }
+	[data-greeting]:not([hidden]) { display:grid; justify-items:center; gap:20px; margin-bottom:24px; font-size:30px; }
+	[data-greeting] b { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+	[data-greeting] svg { width:112px; height:98px; color:var(--tint); }
+	[data-starters]:not([hidden]) { display:flex; margin:12px auto 0; max-width:668px; }
+	[data-starters] button:not([hidden]) {
+		display:flex; align-items:center; justify-content:center; gap:8px; position:relative;
+		font-size:13px; font-weight:500; flex:1; height:32px; cursor:pointer;
+		border-radius:9px; color:var(--ink-2); background:none;
+	}
+	[data-starters] button:hover { color:var(--ink); background:var(--hover); }
+	[data-starters] button + button::before { content:''; position:absolute; left:0; width:1px; height:14px; background:var(--line); }
+	[data-starters] .i, [data-draw] .i { width:15px; height:15px; color:var(--tint); }
+	@container (max-width:639px) {
+		[data-starters]:not([hidden]) { flex-direction:column; max-width:360px; }
+		[data-starters] button:not([hidden]) { flex:none; justify-content:flex-start; padding:0 10px; height:38px; }
+		[data-starters] button + button::before { top:0; height:1px; width:100%; }
 	}
 	.composer {
 		position: relative;
@@ -4873,7 +4916,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.folio-dialog:has(.edit-nav:not([hidden])) { display:flex; flex-direction:column; overflow:hidden; }
 	.folio-dialog:has(.edit-nav:not([hidden])) [data-pane] { overflow:auto; scrollbar-width:thin; }
 	.edit-nav [data-edit-page] { display:none; }
-	.folio-dialog :is([data-pane], .edit-nav, [data-workers], [data-face-note])[hidden] { display:none; }
+	.folio-dialog :is([data-pane], .edit-nav, [data-workers])[hidden] { display:none; }
 	.edit-nav, .edit-row, .approval, .edit-nav button {
 		display:flex; align-items:center; gap:10px; font-size:14px;
 	}
@@ -4889,7 +4932,6 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.folio-dialog select option { color:var(--ink); background:var(--bg); font-size:14px; }
 	.edit-nav select { width:68px; }
 	.edit-nav select:has(option:checked:not([disabled])) { width:116px; }
-	.folio-dialog [data-face-note] { margin:0 0 12px; }
 	.profile-fields { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:18px 1px 2px; }
 	.profile-fields label { display:grid; gap:7px; font-size:13px; min-width:0; }
 	.profile-fields label:last-child { grid-column:1/-1; }
@@ -5007,6 +5049,33 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		border-color:color-mix(in srgb,var(--tint) 36%,var(--bg));
 		background:color-mix(in srgb,var(--tint) 11%,var(--bg));
 	}
+	.profile-tools, [data-draw], [data-strands], [data-swatches] { display:flex; align-items:center; gap:6px; }
+	.profile-tools { margin-top:14px; justify-content:space-between; }
+	[data-swatches] { flex-wrap:wrap; gap:3px; }
+	[data-swatches] :global(button) { cursor:pointer; padding:3px; width:28px; height:28px; border:2px solid transparent; background-clip:content-box; border-radius:10px; }
+	[data-swatches] :global(button[aria-pressed=true]) { border-color:var(--ink-2); }
+	.profile-tools [data-draw] { color:color-mix(in srgb,var(--tint) 64%,var(--ink)); font-size:13px; height:32px; background:color-mix(in srgb,var(--tint) 11%,var(--bg)); }
+	[data-draw-menu] {
+		position:absolute; z-index:3; right:16px; width:min(366px,calc(100% - 32px)); padding:12px; box-sizing:border-box;
+		border-radius:18px; border:1px solid var(--line); box-shadow:var(--shadow); background:var(--bg);
+	}
+	[data-pad] {
+		display:block; width:100%; touch-action:none; cursor:crosshair; border-radius:10px; color:var(--tint);
+		background:radial-gradient(circle,var(--line-strong) .8px,transparent 1px) 0 0/14px 14px var(--side);
+	}
+	[data-pad] g { color:var(--ink-3); }
+	[data-pad]:has(> path[d]) g { display:none; }
+	[data-strands] { justify-content:space-between; gap:0; margin-top:10px; }
+	[data-strands] :global(button) {
+		display:grid; place-items:center; flex:1; min-width:0; padding:4px 0; cursor:pointer;
+		border:1px solid transparent; border-radius:9px; background:transparent;
+	}
+	[data-strands] :global(svg) { max-width:100%; }
+	[data-strands] :global(button:hover) { background:var(--hover); }
+	[data-strands] :global(button[aria-pressed=true]) {
+		border-color:color-mix(in srgb,var(--tint) 36%,var(--bg));
+		background:color-mix(in srgb,var(--tint) 11%,var(--bg));
+	}
 	@media(max-width:680px){.profile-look { grid-template-columns:1fr; }}
 	.voice-block, .quiet-block { position:relative; }
 	.quiet-block { background:color-mix(in srgb,var(--thread-lavender) 9%,var(--side)); }
@@ -5039,6 +5108,11 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.icon-btn.c {
 		width: var(--control-icon-composer);
 		height: var(--control-icon-composer);
+	}
+	@container (max-width:375px) {
+		.composer { padding-inline:6px; }
+		.composer-row { gap:0; }
+		.composer-row .icon-btn.c { width:30px; }
 	}
 	/* The words wrap onto more lines as they grow, as the app's do. */
 	.field {
@@ -5087,7 +5161,9 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			animation: none;
 		}
 	}
-	.typed:not(:empty)::after {
+	.app.in-new .typed { flex:1; min-width:0; overflow-wrap:anywhere; outline:none; user-select:text; }
+	.app.in-new .placeholder { position:absolute; max-width:calc(100% - 4px); text-overflow:ellipsis; overflow:hidden; pointer-events:none; }
+	.app:not(.in-new) .typed:not(:empty)::after {
 		content: '';
 		display: inline-block;
 		width: 1.5px;

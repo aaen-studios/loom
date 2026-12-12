@@ -61,6 +61,11 @@ final class Mic: @unchecked Sendable {
         }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { return false }
+        if input.isVoiceProcessingEnabled {
+            // Voice processing needs matching I/O formats. The mixer's automatic
+            // output can be 44.1 kHz on a 48 kHz mic, stopping the engine at startup.
+            engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
+        }
         rate = Int(format.sampleRate.rounded())
         channels = Int(format.channelCount)
         input.installTap(onBus: 0, bufferSize: 2048, format: format, block: tap())

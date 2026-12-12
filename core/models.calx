@@ -4,7 +4,8 @@ module core.models
 // Parakeet Ultra, v3 and v2 and Whisper large v3 turbo for dictation, Kokoro v1.1 and
 // v1.0, Supertonic 3 and Pocket TTS for speech (shared/voice.calx, ENGINES), and what they
 // all need, sherpa-onnx's C library for this system, and Silero's voice detector, which
-// cuts dictation into the short pieces the models write. Each is downloaded once, into
+// cuts dictation into the short pieces the models write. The Mac app carries the runtime
+// signed with the app. Everything else is downloaded once, into
 // the app's models folder, a piece at a time, each piece checked by its size and its
 // SHA-256 before it's kept. A model is used only once every piece of it is there and
 // checked, which its folder's `.ready` says.
@@ -19,6 +20,7 @@ import std.hash.{Algorithm, Digest}
 import std.http
 import std.http.server.{Server}
 import std.net.{Waker}
+import std.process.{current_exe}
 import std.tar.{Tar}
 import std.thread.{Task, sleep}
 import shared.obj.{Obj, str_at}
@@ -77,10 +79,32 @@ pub fn runtime_model() -> String ! String {
     return "runtime-{os}-{env.arch()}"
 }
 
-/// The sherpa-onnx library in the runtime's folder.
+pub const MAC_LIBRARY: str = "libsherpa-onnx-c-api.dylib"
+
+// A packaged Mac app must never load a downloaded copy, even when an older
+// version left one in the models folder. A standalone build has no bundle.
+fn bundled_library(exe: String) -> String? {
+    let suffix = "/Contents/MacOS/loom"
+    if not exe.ends_with(".app{suffix}") { return none }
+    return some("{exe.trim_suffix(suffix)}/Contents/Frameworks/{MAC_LIBRARY}")
+}
+
+pub fn mac_library() -> String? {
+    if env.os() != "macos" { return none }
+    return bundled_library(current_exe())
+}
+
+@test
+fn a_renamed_mac_app_uses_its_own_voice_runtime() {
+    assert(bundled_library("/Applications/Loom Preview.app/Contents/MacOS/loom") == some("/Applications/Loom Preview.app/Contents/Frameworks/{MAC_LIBRARY}"))
+    assert(bundled_library("/tmp/desktop/target/release/loom") == none)
+}
+
+/// The sherpa-onnx library in the bundle or the downloaded runtime.
 pub fn library(root: String) -> String ! String {
+    if let bundled = mac_library() { return bundled }
     let rt = try runtime_model()
-    let name = if env.os() == "windows" { "sherpa-onnx-c-api.dll" } else { "libsherpa-onnx-c-api.dylib" }
+    let name = if env.os() == "windows" { "sherpa-onnx-c-api.dll" } else { MAC_LIBRARY }
     return "{root}/{rt}/lib/{name}"
 }
 
@@ -89,7 +113,7 @@ pub fn library(root: String) -> String ! String {
 pub fn needs(engine: String, kind: String) -> List<String> ! String {
     var out: List<String> = [engine.copy()]
     if kind == "dictation" { out.push(String("vad")) }
-    out.push(try runtime_model())
+    if mac_library() == none { out.push(try runtime_model()) }
     return out
 }
 

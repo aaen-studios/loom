@@ -55,10 +55,6 @@ fn drain(v: mut Voice, last: mut Map<String, String>, done: fn(Json) -> bool) ->
     return none
 }
 
-fn nothing(m: Json) -> bool {
-    return m == Json.Null
-}
-
 // Polls until `done` says the app was told what it waited for.
 fn wait_for(v: mut Voice, done: fn(Json) -> bool, most_ms: u64) -> Json ! String {
     var waited: u64 = 0
@@ -87,6 +83,13 @@ fn ready_or_failed(m: Json) -> bool {
 fn dictated(m: Json) -> bool {
     let state = str_at(m.copy(), "state") ?? String()
     return str_at(m, "t") == some(String("core.dictation")) and (state == "done" or state == "failed" or state == "no_engine")
+}
+
+fn report(m: Json) ! String {
+    if str_at(m.copy(), "state") != some(String("done")) {
+        fail str_at(m.copy(), "why") ?? str_at(m, "state") ?? String("Dictation failed")
+    }
+    println("heard: {str_at(m, "text") ?? String()}")
 }
 
 fn spoken(m: Json) -> bool {
@@ -138,13 +141,16 @@ fn main() ! String {
             var piece = List<u8>()
             for k in i..end { piece.push(w.frames[k]) }
             v.audio(piece, w.rate, w.channels)
-            _ = drain(mut v, mut last, nothing)
+            // A library or model can fail to load before the first second of audio.
+            if let m = drain(mut v, mut last, dictated) {
+                try report(m)
+                return
+            }
             unsafe { thread.sleep(100000000) }
             i = end
         }
         v.stop()
-        let m = try wait_for(mut v, dictated, 600000)
-        println("heard: {str_at(m, "text") ?? String()}")
+        try report(try wait_for(mut v, dictated, 600000))
         return
     }
     if what == "say" {

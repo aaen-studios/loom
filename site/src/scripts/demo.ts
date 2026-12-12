@@ -32,7 +32,8 @@
 import { draft } from './draft';
 import { keysIn } from './keys';
 import { modelPicker } from './models';
-import { automaticFace, characters, loopPath, threadOf, threadsIn, tieOf, tiesIn, yarnsIn, type Mood, type Thread } from './thread';
+import { profileLooks } from './profile';
+import { automaticFace, characters, lookPath, loopPath, threadOf, threadsIn, tieOf, tiesIn, yarnsIn, type Look, type Mood, type Thread } from './thread';
 // Weft's web renderer, as the instance draws views with it: it sets window.weft.
 import '../../../design/weft.js';
 
@@ -60,7 +61,8 @@ const LIVE_MENU: Record<Live['state'], [string, string, string][]> = {
 	ended: [['live.renew', 'Renew', '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>']],
 };
 
-type Chat = 'juniper' | 'flat' | 'moss';
+type Chat = 'juniper' | 'flat' | 'moss' | `new-${number}`;
+type AgentChat = Exclude<Chat, 'flat'>;
 /** How full each chat's session is, in thousands of tokens of 200k, what its card's title
  * says, what the chat costs (its last turn's tokens and the last 24 hours') and its line, when
  * it was compacted: in the Flat group chat, the member that answered last's. What fills it, as
@@ -88,7 +90,7 @@ const T3_STEPS: [string, string][] = [
 ];
 
 /** Live mode's talk in each agent's chat: what you ask, and the two sentences of the answer. */
-const LIVE_TALKS: Record<'juniper' | 'moss', { name: string; color: string; ask: string; reply: string[] }> = {
+const LIVE_TALKS: Record<AgentChat, { name: string; color: string; ask: string; reply: string[] }> = {
 	juniper: {
 		name: 'Juniper',
 		color: 'sky',
@@ -212,7 +214,8 @@ export function play(app: HTMLElement) {
 		moss: app.querySelector<HTMLElement>('.msgs.moss')!,
 	};
 	const tpl = (id: string) => (document.getElementById(id) as HTMLTemplateElement).content.firstElementChild!.cloneNode(true) as HTMLElement;
-	const chatOf = (row: HTMLElement): Chat => (row.closest('.msgs.room') ? 'flat' : row.closest('.msgs.moss') ? 'moss' : 'juniper');
+	const chatOf = (row: HTMLElement): Chat => (row.closest<HTMLElement>('[data-new-chat]')?.dataset.newChat as Chat | undefined)
+		?? (row.closest('.msgs.room') ? 'flat' : row.closest('.msgs.moss') ? 'moss' : 'juniper');
 	let chat: Chat = 'juniper';
 
 	// An Acta card's preview, which the page's CSS opens under its pill, goes over it when
@@ -344,6 +347,15 @@ export function play(app: HTMLElement) {
 		}
 	}
 	const typed = app.querySelector<HTMLElement>('.typed')!;
+	const starters = app.querySelector<HTMLElement>('[data-starters]')!;
+	const greeting = app.querySelector<HTMLElement>('[data-greeting]')!;
+	for (const button of starters.querySelectorAll<HTMLButtonElement>('[data-ask]')) {
+		button.onclick = () => {
+			typed.textContent = button.dataset.ask!;
+			typed.focus({preventScroll:true});
+			window.getSelection()?.collapse(typed,typed.childNodes.length);
+		};
+	}
 
 	// The composer's main button (desktop/src/model/live.rs, Main): Stop while the agent answers
 	// and nothing's typed, voice mode while nothing's typed in an agent's chat, and Send otherwise,
@@ -351,6 +363,7 @@ export function play(app: HTMLElement) {
 	const mainBtn = app.querySelector<HTMLButtonElement>('[data-main-btn]')!;
 	function drawMain() {
 		const empty = (typed.textContent ?? '').trim() === '';
+		starters.querySelector<HTMLButtonElement>('[data-panel]')!.hidden = !empty;
 		const main = app.classList.contains('busy') && empty ? 'stop' : empty && !app.classList.contains('in-room') ? 'live' : 'send';
 		if (mainBtn.dataset.main === main) return;
 		mainBtn.dataset.main = main;
@@ -526,6 +539,7 @@ export function play(app: HTMLElement) {
 				? `${who ? `${who}'s context` : 'Context'} compacted · ${before}k → ${after}k`
 				: `${who ? `${who}'s fresh session` : 'A fresh session'} starts here`;
 			lists[chat].append(line);
+			startChat();
 			showCard(false);
 		});
 	}
@@ -851,7 +865,40 @@ export function play(app: HTMLElement) {
 	const headName = header.querySelector<HTMLElement>('.agent-btn .head-name')!;
 	const profiles = new Map<string, {name: string; role: string; instructions: string}>();
 	const displayName = (id: string) => profiles.get(id)?.name ?? id;
-	const activeAgent = () => chat === 'moss' ? 'Moss' : 'Juniper';
+	const created = new Map<string, string>();
+	const chatFor = (name: string): AgentChat | undefined => {
+		if (name === 'Juniper') return 'juniper';
+		if (name === 'Moss') return 'moss';
+		if (created.has(name)) return name as AgentChat;
+	};
+	const activeAgent = () => chat === 'flat' ? 'Juniper' : LIVE_TALKS[chat].name;
+	const showLook = (look: Look, color: string) => {
+		head.tint(color);
+		head.character(look);
+		app.style.setProperty('--tint', `var(--thread-${color})`);
+		greeting.querySelector('path')!.setAttribute('d',lookPath(look,true));
+	};
+	const startChat = () => {
+		const empty = chat.startsWith('new-') && !lists[chat].childElementCount;
+		app.classList.toggle('starting',empty);
+		greeting.hidden = starters.hidden = !empty;
+		phName.parentElement!.replaceChildren(empty ? 'Ask ' : 'Reply to ', phName, empty ? ' anything' : '');
+	};
+	const sendDraft = () => {
+		const text = typed.textContent?.trim();
+		if (!chat.startsWith('new-') || !text) return;
+		const row = tpl('demo-live-you');
+		row.querySelector('.bubble')!.textContent = text;
+		lists[chat].append(row);
+		typed.replaceChildren();
+		startChat();
+		wire(row);
+		send(row);
+	};
+	mainBtn.addEventListener('click',sendDraft);
+	typed.onkeydown = e => {
+		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendDraft(); }
+	};
 	const workspace = app.querySelector<HTMLElement>('[data-workspace]')!;
 	const spaceFocus = workspace.querySelector<HTMLButtonElement>('[data-space-focus]')!;
 	const handoff = workspace.querySelector<HTMLButtonElement>('[data-handoff]')!;
@@ -985,12 +1032,22 @@ export function play(app: HTMLElement) {
 		drafts.set(chat, typed.textContent ?? '');
 		typed.textContent = drafts.get(to) ?? '';
 		preferences.set(chat, permission.selectedIndex);
+		if (chat.startsWith('new-')) lists[chat].hidden = true;
 		chat = to;
+		const createdChat = chat.startsWith('new-');
+		app.classList.toggle('in-new',createdChat);
+		if (createdChat) lists[chat].hidden = false;
+		typed.contentEditable = createdChat ? 'plaintext-only' : 'false';
+		startChat();
+		for (const row of app.querySelectorAll<HTMLElement>('[data-agent^="new-"]')) {
+			if (row.dataset.agent === chat) row.setAttribute('aria-current','true');
+			else row.removeAttribute('aria-current');
+		}
 		showSpace(spaces.get(chat));
 		chatPane.scrollTop = 0;
 		slide(chatPane, '0 9px', 180);
 		permission.selectedIndex = preferences.get(chat) ?? 0;
-		models.chat(chat === 'moss' ? 'Moss' : 'Juniper');
+		models.chat(activeAgent());
 		hideDetails();
 		arrangeDraft();
 		app.classList.toggle('in-room', to === 'flat');
@@ -999,11 +1056,10 @@ export function play(app: HTMLElement) {
 			if (spool) tiesIn(spool);
 			setTimeout(() => connectSpool(false), 1200);
 		}
-		const agent = to === 'moss' ? { name: 'Moss', color: 'mint' } : { name: 'Juniper', color: 'sky' };
-		headName.textContent = phName.textContent = displayName(agent.name);
-		head.tint(agent.color);
-		head.character(looks.get(agent.name) ?? agent.name);
-		app.style.setProperty('--tint', `var(--thread-${agent.color})`);
+		const name = activeAgent();
+		const row = app.querySelector<SVGSVGElement>(`.side [data-agent="${name}"] svg[data-loop]`)!;
+		headName.textContent = phName.textContent = greeting.querySelector('b')!.textContent = displayName(name);
+		showLook(looks.get(name) ?? row.dataset.loop!,row.dataset.color!);
 		drawPins();
 		drawContext();
 		fitHeader();
@@ -1613,7 +1669,8 @@ export function play(app: HTMLElement) {
 	notifications.onchange = () => {
 		panel.querySelector('[data-notify]')!.textContent = notifications.checked ? 'Notifications on' : 'Notifications off';
 	};
-	const looks = new Map<string, string>();
+	const profile = profileLooks(panel);
+	const { looks } = profile;
 	const quiet = panel.querySelector<HTMLButtonElement>('[data-quiet]')!;
 	const mark = quiet.querySelector('path')!;
 	mark.setAttribute('d', loopPath('Pip', 0, false, true));
@@ -1637,9 +1694,8 @@ export function play(app: HTMLElement) {
 	let editing = '';
 	const values = () => editorValues.get(editing)!;
 	// The roster can edit an agent other than the one in the open chat.
-	const editChat = (): Chat | undefined => editing === 'Juniper' ? 'juniper' : editing === 'Moss' ? 'moss' : undefined;
 	const syncComposer = () => {
-		const target = editChat();
+		const target = chatFor(editing);
 		if (!target) return;
 		const mode = Number(values().get('approval'));
 		if (target === chat) {
@@ -1735,12 +1791,12 @@ export function play(app: HTMLElement) {
 		roster.title = name;
 		roster.setAttribute('aria-label', name);
 		for (const who of app.querySelectorAll(`[data-by="${editing}"] .who`)) who.textContent = name;
-		if (editing === activeAgent()) headName.textContent = phName.textContent = name;
+		if (editing === activeAgent()) headName.textContent = phName.textContent = greeting.querySelector('b')!.textContent = name;
 		panel.hidden = true;
 		fitHeader();
 	};
-	const created = new Map<string, string>();
 	const showPanel = (page: string, name = activeAgent()) => {
+		profile.close();
 		const previous = panel.hidden ? null : panel.querySelector<HTMLElement>('[data-pane]:not([hidden])');
 		const before = previous?.dataset.pane;
 		panel.hidden = false;
@@ -1777,10 +1833,10 @@ export function play(app: HTMLElement) {
 			const row = sideList.querySelector<HTMLElement>(`[data-agent="${name}"]`)!;
 			profiles.set(name, {name, role: row.dataset.for ?? '', instructions: ''});
 		}
-		const profile = profileDrafts.get(name) ?? profiles.get(name)!;
-		editName.value = profile.name;
-		editRole.value = profile.role;
-		editInstructions.value = profile.instructions;
+		const fields = profileDrafts.get(name) ?? profiles.get(name)!;
+		editName.value = fields.name;
+		editRole.value = fields.role;
+		editInstructions.value = fields.instructions;
 		changeProfile();
 		if (!editorValues.has(name)) {
 			const prefs = new Map(defaults);
@@ -1789,7 +1845,7 @@ export function play(app: HTMLElement) {
 			prefs.set('Secluded', String(name === 'Otto'));
 			editorValues.set(name, prefs);
 		}
-		const target = editChat();
+		const target = chatFor(editing);
 		if (target) {
 			const mode = target === chat ? permission.selectedIndex : preferences.get(target) ?? 0;
 			values().set('approval', String(mode));
@@ -1803,51 +1859,20 @@ export function play(app: HTMLElement) {
 		const row = app.querySelector<SVGSVGElement>(`.side [data-agent="${name}"] svg[data-loop]`)!;
 		panel.style.setProperty('--tint', `var(--thread-${row.dataset.color})`);
 		panel.querySelector('[data-profile-name]')!.textContent = displayName(name);
-		const avatar = panel.querySelector('[data-edit-face]')!;
-		const drawAvatar = () => {
-			const face = row.cloneNode(true) as SVGSVGElement;
-			face.setAttribute('width','26');
-			face.setAttribute('height','26');
-			face.querySelector('path')!.setAttribute('d', loopPath(looks.get(name) ?? row.dataset.loop!,0,false));
-			avatar.replaceChildren(face);
-		};
-		drawAvatar();
+		const avatar = row.cloneNode(true) as SVGSVGElement;
+		avatar.setAttribute('width','26');
+		avatar.setAttribute('height','26');
+		panel.querySelector('[data-edit-face]')!.replaceChildren(avatar);
 		const example = pane.querySelector('[data-example]');
 		if (example) example.textContent = ({skills:'No skills', files:'No files', connections:name === 'Moss' ? 'T3 Code' : 'Acta', activity:'No recent activity'} as Record<string,string>)[page];
 		if (page !== 'agent') return;
-		const preview = row.cloneNode(true) as SVGSVGElement;
-		const draw = (character: string) => {
-			preview.querySelector('path')!.setAttribute('d',loopPath(character,0,false,true));
-			preview.setAttribute('viewBox','-55 -50 110 100');
-			const note = pane.querySelector<HTMLElement>('[data-face-note]')!;
-			note.hidden = !looks.has(name);
-			note.textContent = `${character} in this demo only`;
-		};
-		draw(looks.get(name) ?? row.dataset.loop!);
-		panel.querySelector('[data-portrait]')!.replaceChildren(preview);
-		const choices = panel.querySelector('[data-characters]')!;
-		choices.replaceChildren(...characters.map((character) => {
-			const button = document.createElement('button');
-			button.type = 'button';
-			button.title = character;
-			button.setAttribute('aria-label', character);
-			button.setAttribute('aria-pressed', String(row.dataset.loop === character));
-			const svg = row.cloneNode(true) as SVGSVGElement;
-			svg.setAttribute('width','38');
-			svg.setAttribute('height','34');
-			svg.querySelector('path')!.setAttribute('d', loopPath(character,0,false));
-			button.append(svg);
-			button.onclick = () => {
-				looks.set(name, character);
-				draw(character);
-				drawAvatar();
-				threadOf(row)?.character(character);
-				threadOf(panel.querySelector(`[data-profile="${name}"] svg`))?.character(character);
-				if (name === activeAgent()) head.character(character);
-				for (const item of choices.children) item.setAttribute('aria-pressed',String(item === button));
-			};
-			return button;
-		}));
+		profile.edit(name,displayName(name),row,(look,colour) => {
+			for (const th of [threadOf(row),threadOf(panel.querySelector(`[data-profile="${name}"] svg`))]) {
+				th?.tint(colour);
+				th?.character(look);
+			}
+			if (name === activeAgent()) showLook(look,colour);
+		});
 	};
 	for (const tab of tabs) tab.onclick = () => showPanel(tab.dataset.tab!, editing);
 	more.onchange = () => showPanel(more.value, editing);
@@ -1902,7 +1927,7 @@ export function play(app: HTMLElement) {
 		e.preventDefault();
 		const name = newName.value.trim();
 		if (!name) return;
-		const id = `new-${created.size}`;
+		const id = `new-${created.size}` as const;
 		created.set(id, brain);
 		profiles.set(id, {name, role: '', instructions: ''});
 		const row = tpl('demo-new-row');
@@ -1919,19 +1944,29 @@ export function play(app: HTMLElement) {
 		entry.setAttribute('aria-label', name);
 		entry.append(svg.cloneNode(true));
 		panel.querySelector('.roster > div')!.append(entry);
-		row.onclick = entry.onclick = () => { drawer(false); showPanel('agent', id); };
+		const list = lists.juniper.cloneNode(false) as HTMLElement;
+		list.classList.remove('mine');
+		list.dataset.newChat = id;
+		chatPane.append(list);
+		lists[id] = list;
+		fills[id] = {used:0, title:'Context', line:'', turn:'0', day:'0'};
+		LIVE_TALKS[id] = {...LIVE_TALKS.juniper, name:id, color:svg.dataset.color};
+		row.onclick = () => { drawer(false); openChat(id); };
+		entry.onclick = () => showPanel('agent', id);
 		folderHead.before(row);
 		threadsIn(row);
 		threadsIn(entry);
 		settingsNav.querySelector<HTMLElement>('[data-panel=agents]')!.dataset.find += ` ${name}`;
 		panel.querySelector<HTMLElement>('[data-pane=settings] [data-panel=agents] small')!.textContent = String(panel.querySelectorAll('[data-profile]').length);
-		showPanel('agent', id);
+		models.edit(id,brain);
+		panel.hidden = true;
+		openChat(id);
 	};
 	const agentMenu = (row: HTMLElement, e?: MouseEvent) => {
 		unmenu();
 		const name = row.dataset.agent!;
-		const scene = name === 'Juniper' || name === 'Moss';
-		if (scene) openChat(name === 'Moss' ? 'moss' : 'juniper');
+		const scene = chatFor(name);
+		if (scene) openChat(scene);
 		const card = tpl('demo-agent-menu');
 		menu = card;
 		const action = (key: string) => card.querySelector<HTMLButtonElement>(`[data-agent-act="${key}"]`)!;
@@ -2014,6 +2049,7 @@ export function play(app: HTMLElement) {
 		// Close only the top layer. A focused card keeps its layout under a menu.
 		const cardMenu = actaSide?.querySelector<HTMLButtonElement>('[aria-expanded=true]');
 		if (menu) unmenu();
+		else if (!panel.hidden && !profile.menu.hidden) profile.close();
 		else if (!always.hidden) { ways(false); moreWays.focus({preventScroll:true}); }
 		else if (!panel.hidden && (!making.hidden || panel.querySelector('[data-pane=sign-in-brain]:not([hidden])'))) showPanel('pick-brain');
 		else if (!panel.hidden) panel.hidden = true;
@@ -2315,7 +2351,7 @@ export function play(app: HTMLElement) {
 	const muteBtn = liveView.querySelector<HTMLButtonElement>('[data-live-mute]')!;
 	const stillLive = matchMedia('(prefers-reduced-motion: reduce)');
 	type Talk = { you: Said[]; sent: number; speak: number; sentences: Said[][]; reply: Said[]; done: number };
-	let living: { chat: 'juniper' | 'moss'; talk: Talk; began: number } | null = null;
+	let living: { chat: AgentChat; talk: Talk; began: number } | null = null;
 	/** The talk's own clock, in ms, which runs only while the view is seen. */
 	let clock = 0;
 	let last = 0;
@@ -2325,7 +2361,7 @@ export function play(app: HTMLElement) {
 	let liveSeen = false;
 	let drawnWords = '';
 	let drawnState = '';
-	const talkOf = (c: 'juniper' | 'moss'): Talk => {
+	const talkOf = (c: AgentChat): Talk => {
 		const t = LIVE_TALKS[c];
 		const you = spoken(t.ask.split(' '), 900, 1.15);
 		const sent = you[you.length - 1].end + 800;
@@ -2368,7 +2404,7 @@ export function play(app: HTMLElement) {
 	};
 	const drawPortrait = (t: number) => {
 		const beat = stillLive.matches || muted ? 0 : Math.sin(t * (drawnState === 'Speaking' ? 7 : 2.9)) * (0.28 + level);
-		portrait.setAttribute('d',loopPath(head.svg.dataset.loop!,beat,!stillLive.matches && t % 5.1 > 4.97,true));
+		portrait.setAttribute('d',lookPath(looks.get(activeAgent()) ?? head.svg.dataset.loop!,true,beat,!stillLive.matches && t % 5.1 > 4.97));
 		portrait.style.stroke = muted ? 'var(--ink-3)' : 'var(--tint)';
 	};
 	/** What the thread follows at `e`: the speech's level while the agent speaks, half the mic's
@@ -2479,6 +2515,7 @@ export function play(app: HTMLElement) {
 			reply.querySelector('.said p')!.textContent = t.reply.join(' ');
 			reply.querySelector('svg[data-thread]')!.setAttribute('data-color', t.color);
 			list.append(you, reply);
+			startChat();
 			threadsIn(reply);
 			for (const row of [you, reply]) {
 				wire(row);

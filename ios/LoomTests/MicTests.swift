@@ -70,7 +70,7 @@ import Testing
     /// no.aaenz.loom` on the simulator. The speech is silence, so nothing sounds.
     @MainActor
     @Test(.enabled(if: AVAudioApplication.shared.recordPermission == .granted))
-    func liveSpeechPlaysThroughTheMic() throws {
+    func liveSpeechPlaysThroughTheMic() async throws {
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("loom-mic-test.wav")
         do {
             let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 24_000, AVNumberOfChannelsKey: 1,
@@ -83,10 +83,13 @@ import Testing
         defer { try? FileManager.default.removeItem(at: wav) }
         let dictation = Mic { _ in }
         #expect(!dictation.play(wav.path))
-        let mic = Mic { _ in }
+        let sent = Sent()
+        let mic = Mic { frame in sent.add(frame["t"]) }
         try #require(mic.start(live: true))
         #expect(AVAudioSession.sharedInstance().mode == .voiceChat)
         #expect(mic.play(wav.path))
+        // The engine can stop as its I/O settles, even after accepting the first clip.
+        #expect(await eventually(within: 3) { sent.all.contains("voice.audio") })
         #expect(mic.play(wav.path, from: 0.1))
         mic.hush()
         mic.stop()

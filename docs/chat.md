@@ -1,5 +1,7 @@
 # The chat
 
+In an empty desktop chat, **What can you do?**, **Plan my week** and **Morning check-in** fill the composer without sending. With one agent and an empty composer, **Add your phone** opens pairing. The actions stack in a narrow chat.
+
 ## Files and images
 
 - **Both ways.** People send files and images to agents (drag and drop, paste, the share sheet on the iPhone), and agents send files back: screenshots, reports, exports.
