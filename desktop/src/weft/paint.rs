@@ -1487,10 +1487,7 @@ pub fn chart(
                     .iter()
                     .map(|q| point(px(fx(q[0])), px(fy(q[1]))))
                     .collect();
-                if pts.len() < 2 {
-                    continue;
-                }
-                if s.mark == "area" {
+                if pts.len() >= 2 && s.mark == "area" {
                     let mut area = PathBuilder::fill();
                     line_through(&pts, s.smooth, &mut area);
                     // Down to its base, back along it.
@@ -1508,11 +1505,25 @@ pub fn chart(
                         window.paint_path(path, with_alpha(color, 0.18));
                     }
                 }
-                let mut line =
-                    PathBuilder::stroke(px(if ch.kind == "sparkline" { 1.5 } else { 2.0 }));
-                line_through(&pts, s.smooth, &mut line);
-                if let Ok(path) = line.build() {
-                    window.paint_path(path, color);
+                if pts.len() >= 2 {
+                    let mut line =
+                        PathBuilder::stroke(px(if ch.kind == "sparkline" { 1.5 } else { 2.0 }));
+                    line_through(&pts, s.smooth, &mut line);
+                    if let Ok(path) = line.build() {
+                        window.paint_path(path, color);
+                    }
+                }
+                if s.dots {
+                    for c in pts {
+                        let bounds =
+                            Bounds::new(point(c.x - px(4.), c.y - px(4.)), size(px(8.), px(8.)));
+                        window.paint_quad(
+                            fill(bounds, p.bg)
+                                .corner_radii(px(4.))
+                                .border_widths(px(1.6))
+                                .border_color(color),
+                        );
+                    }
                 }
             }
             "bar" => {

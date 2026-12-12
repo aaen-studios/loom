@@ -541,6 +541,10 @@ final class Session {
     /// and once the core says it's on, the mic records for it.
     func startLive() {
         stopDictation()
+        if sample {
+            send(model.liveStart())
+            return
+        }
         mayHear { [weak self] in
             guard let self else { return }
             Speaker.stop()

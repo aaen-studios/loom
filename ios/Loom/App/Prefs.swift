@@ -3,7 +3,8 @@ import Foundation
 /// How this phone shows loom, as the person set it in Settings, kept on the phone as the
 /// desktop keeps its `prefs.json`: the keys `@AppStorage` keeps them under.
 enum Prefs {
-    /// How an agent's answer shows: `bubbles` (the default) or `plain`.
+    static let appearance = "loom.appearance"
+    /// How an agent's answer shows: `plain` (the default) or `bubbles`.
     static let replies = "loom.replies"
     static let bubbles = "bubbles"
     static let plain = "plain"

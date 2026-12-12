@@ -1,5 +1,5 @@
 //! Live views on screen (docs/weft.md, "Live views"): the line under a live view, with its
-//! thread mark, what it says and its controls; the line a view that follows the chat or
+//! status, what it says and its controls; the line a view that follows the chat or
 //! sits at its top leaves in its message; the strip under the chat's header with the
 //! view pinned there; and the live views on the Routines page. What each says and does
 //! is the model's (`model::live_views`).
@@ -7,21 +7,11 @@
 use super::*;
 use crate::model::live_views::{self as lv, Act, Listed, Live, Mark, Placement};
 
-/// The thread mark's size, and how far it swings, in pixels.
-const MARK_W: f32 = 16.0;
-const MARK_H: f32 = 10.0;
-const SWING: f32 = 2.6;
-/// How fast it waves while an update runs, in turns a second.
-const FAST: f32 = 1.4;
-
-/// The thread mark at the start of a live view's line: a short thread in the agent's
-/// colour with one wave in it, travelling while an update runs, lying flat in the quiet
-/// ink once it's paused or ended, or the warning once an update failed. Still with the
-/// system's reduced motion.
+/// The text already says when the view is updating. No animation timer is needed.
 pub(super) fn live_mark(mark: Mark, tint: Hsla, p: Palette) -> AnyElement {
     if mark == Mark::Warn {
         return div()
-            .w(px(MARK_W))
+            .w(px(16.))
             .flex_none()
             .flex()
             .justify_center()
@@ -30,44 +20,12 @@ pub(super) fn live_mark(mark: Mark, tint: Hsla, p: Palette) -> AnyElement {
             .into_any_element();
     }
     let ink = if mark == Mark::Flat { p.ink_3 } else { tint };
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, cx| {
-            let still = cx.reduce_motion();
-            let x0 = bounds.origin.x.as_f32();
-            let mid = bounds.origin.y.as_f32() + bounds.size.height.as_f32() / 2.0;
-            let w = bounds.size.width.as_f32();
-            let phase = if mark == Mark::Fast && !still {
-                window.request_animation_frame();
-                crate::thread::now() * FAST * std::f32::consts::TAU
-            } else {
-                0.0
-            };
-            let swing = if mark == Mark::Flat { 0.0 } else { SWING };
-            let stroke = thread_stroke::SMALL;
-            let mut pb = PathBuilder::stroke(px(stroke));
-            let steps = 32;
-            for i in 0..=steps {
-                let u = i as f32 / steps as f32;
-                // Held at both ends, so it eases to nothing there.
-                let hold = (std::f32::consts::PI * u).sin().max(0.0).powf(0.6);
-                let y = (std::f32::consts::TAU * u - phase).sin() * swing * hold;
-                let at = point(px(x0 + stroke / 2.0 + u * (w - stroke)), px(mid - y));
-                if i == 0 {
-                    pb.move_to(at)
-                } else {
-                    pb.line_to(at)
-                }
-            }
-            if let Ok(path) = pb.build() {
-                window.paint_path(path, ink);
-            }
-        },
-    )
-    .w(px(MARK_W))
-    .h(px(MARK_H))
-    .flex_none()
-    .into_any_element()
+    div()
+        .size(px(7.))
+        .flex_none()
+        .rounded_full()
+        .bg(ink)
+        .into_any_element()
 }
 
 /// A time as the person's clock has it: "14:05", or with its day when it isn't today
@@ -82,7 +40,7 @@ pub(super) fn live_clock(ms: i64) -> String {
 
 /// The words of a live view's line, the parts that warn in the warning's ink.
 fn line_words(p: Palette, parts: &[(String, bool)]) -> Div {
-    let mut words = div().flex().items_center().min_w_0().overflow_hidden();
+    let mut words = div().flex().flex_wrap().items_center().min_w_0();
     for (i, (w, warn)) in parts.iter().enumerate() {
         if i > 0 {
             words = words.child(div().flex_none().px(px(5.0)).child("·"));
@@ -123,7 +81,7 @@ pub(super) fn live_line(
                 gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             })
         });
-    let mut acts = div().flex().flex_none().items_center().gap(px(2.0));
+    let mut acts = div().flex().flex_wrap().items_center().gap(px(2.0));
     for act in line.acts {
         let (this, id) = (this.clone(), live.id.clone());
         acts = acts.child(
@@ -139,11 +97,12 @@ pub(super) fn live_line(
         .min_h(px(22.0))
         .pt(px(space::S))
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(space::M))
         .text_size(px(size::CAPTION))
         .text_color(p.ink_3)
-        .child(div().flex_1().min_w_0().child(words))
+        .child(div().flex_1().flex_basis(px(240.)).min_w_0().child(words))
         .child(acts)
         .into_any_element()
 }
@@ -153,7 +112,7 @@ fn live_button(p: Palette, id: String, title: &'static str) -> Stateful<Div> {
     div()
         .id(SharedString::from(id))
         .px(px(space::S))
-        .py(px(2.0))
+        .py(px(5.0))
         .rounded(px(radius::ROW))
         .text_size(px(size::CAPTION))
         .font_weight(FontWeight::MEDIUM)

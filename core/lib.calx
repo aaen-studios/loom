@@ -18,7 +18,9 @@ import std.thread.{Task}
 import shared.obj.{Obj, at, bool_at, int_at, str_at}
 import core.cache.{Cache, own_folder}
 import core.conn.{Conn, ToApp}
+import core.models
 import core.pushbox
+import core.sherpa
 import core.update.{Updater}
 import core.updates.{Hub}
 import core.store.{Store, lookup_url}
@@ -385,6 +387,17 @@ fn push_open(keyring: *const u8, klen: usize, sealed: *const u8, slen: usize, on
     let sink = unsafe { Sink { on_event: on_text, ctx: ctx } }
     sink.tell("{opened}")
     return true
+}
+
+/// Run inside the signed Mac app, where macOS enforces library validation.
+@export_c("loom_check_voice_runtime")
+fn check_voice_runtime() -> i32 {
+    let library = models.mac_library() else return 1
+    if let err(why) = sherpa.check_library(library) {
+        eprintln("{why}")
+        return 1
+    }
+    return 0
 }
 
 /// `loom mcp`, for the desktop app started as `loom.exe mcp` by an agent of the

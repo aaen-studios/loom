@@ -10,7 +10,7 @@ struct SettingsView: View {
     @Environment(Looms.self) private var looms: Looms?
     @AppStorage("loom.server") private var server = ""
     @AppStorage("loom.username") private var username = ""
-    @AppStorage(Prefs.replies) private var replies = Prefs.bubbles
+    @AppStorage(Prefs.replies) private var replies = Prefs.plain
     @AppStorage(Prefs.vibrant) private var vibrant = false
     @AppStorage(Prefs.thoughts) private var thoughts = Prefs.thoughtsHidden
     @AppStorage(Prefs.showContext) private var showContext = false
@@ -40,6 +40,10 @@ struct SettingsView: View {
         NavigationStack {
             ScrollViewReader { scroll in
                 List {
+                    Section("Appearance") {
+                        AppIconPicker()
+                    }
+                    .id("app-icon")
                     Section("Account") {
                         Row(label: "Username", value: model.username ?? (session.dir.isEmpty && !username.isEmpty ? username : "—"))
                         Row(label: "This phone", value: model.thisDevice?.name ?? UIDevice.current.name)
@@ -146,10 +150,6 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    Section("App icon") {
-                        AppIconPicker()
-                    }
-                    .id("app-icon")
                     Section("Chat") {
                         Picker(selection: $replies) {
                             Text("Bubbles").tag(Prefs.bubbles)
@@ -479,10 +479,9 @@ private struct SetPassword: View {
     }
 }
 
-/// Settings › App icon: each icon as a picture with its name under it, the one in use
-/// ringed in ink (AppIcon).
+/// Appearance changes the app and its home screen icon together.
 private struct AppIconPicker: View {
-    @State private var now = AppIcon.current
+    @AppStorage(Prefs.appearance) private var now = AppIcon.current
 
     var body: some View {
         HStack {
@@ -497,7 +496,7 @@ private struct AppIconPicker: View {
                             .frame(width: 52, height: 52)
                             .padding(3)
                             .overlay(RoundedRectangle(cornerRadius: 16).stroke(now == icon ? P.ink : .clear, lineWidth: 2))
-                        Text(icon.title)
+                        Text(icon == .automatic ? "System" : icon.title)
                             .font(now == icon ? Fonts.ui(Tokens.PhoneSize.caption, .medium) : Fonts.caption)
                             .foregroundStyle(now == icon ? P.ink : P.ink2)
                     }

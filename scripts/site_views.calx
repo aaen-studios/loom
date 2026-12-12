@@ -18,9 +18,13 @@ const DIR: str = "site/src/weft"
 fn main() ! Error {
     let check = env.args().len() > 0 and env.args()[0] == "--check"
     var stale = List<String>()
-    for name in try fs.list(DIR) {
+    var names = try fs.list(DIR)
+    names.push(String("form-card.weft"))
+    for name in names {
         if not name.ends_with(".weft") { continue }
-        let src = try fs.read_text("{DIR}/{name}") ?? String()
+        // Show the very same booking example an agent gets from weft_guide.
+        let folder = if name == "form-card.weft" { "design/weft/gallery" } else { DIR }
+        let src = try fs.read_text("{folder}/{name}") ?? String()
         let b = build(src, Json.Null, Json.Null)
         if b.problems.len() > 0 {
             for p in b.problems {

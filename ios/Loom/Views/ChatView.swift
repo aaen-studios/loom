@@ -44,13 +44,15 @@ struct ChatView: View {
     @State private var contextOpen = false
     @AppStorage(Prefs.showContext) private var showContext = false
     /// Replies in bubbles or plain, for where a reply's reactions sit.
-    @AppStorage(Prefs.replies) private var replies = Prefs.bubbles
+    @AppStorage(Prefs.replies) private var replies = Prefs.plain
     /// The group chat's settings, open in a sheet.
     @State private var roomSettings = false
     /// What the agent follows, open in a sheet from the menu.
     @State private var followingOpen = false
     /// What the agent used, open in a sheet from the menu (`-usage` at launch opens it).
     @State private var usageOpen = ProcessInfo.processInfo.arguments.contains("-usage")
+    @State private var editing: Agent?
+    @State private var choosingBrain: Agent?
     /// The secrets the agent may use without asking, from the ⋯ menu (LOO-702).
     @State private var secretsOpen = false
     /// The live view pinned under the header, open in a sheet, as "message view".
@@ -118,7 +120,7 @@ struct ChatView: View {
                 if scroll.away && !loading {
                     let writing = messages.filter(\.live)
                     let by = writing.first.flatMap { m in m.routed.flatMap { model.agent($0.agent) } ?? agent }
-                    JumpToLatest(writing: by, writers: writing.count, mood: by.map { model.mood($0.id) } ?? .idle, new: newBelow(messages)) {
+                    JumpToLatest(writing: by, writers: writing.count, new: newBelow(messages)) {
                         scroll.toEnd()
                     }
                     .padding(.bottom, 10)
@@ -201,14 +203,12 @@ struct ChatView: View {
                             Text(room.name).font(Fonts.ui(Tokens.PhoneSize.body, .semibold)).foregroundStyle(P.ink)
                         } else if let thread {
                             if let by = thread.by {
-                                ThreadView(mood: .idle, color: P.thread(by.color))
-                                    .frame(width: 18, height: 10)
+                                AgentThread(agent: by, width: 25)
                             }
                             Text(thread.label).font(Fonts.ui(Tokens.PhoneSize.body, .semibold)).foregroundStyle(P.ink)
                         } else {
                             if let agent {
-                                ThreadView(mood: model.mood(agent.id), color: P.thread(agent.color), snapped: model.finished[agent.id])
-                                    .frame(width: 18, height: 10)
+                                AgentThread(agent: agent, width: 28)
                             }
                             Text(agent?.name ?? "").font(Fonts.ui(Tokens.PhoneSize.body, .semibold)).foregroundStyle(P.ink)
                             // Private, as wherever it's listed (LOO-462).
@@ -296,7 +296,10 @@ struct ChatView: View {
                                 Label("Following", systemImage: "bell")
                             }
                         }
-                        // What the agent used, as the phone has no agent settings (LOO-490).
+                        if let agent {
+                            Button("Model and effort", systemImage: "brain") { choosingBrain = agent }
+                            Button("Edit agent", systemImage: "pencil") { editing = agent }
+                        }
                         Button {
                             usageOpen = true
                         } label: {
@@ -363,6 +366,15 @@ struct ChatView: View {
         }
         .sheet(isPresented: warming ? .constant(false) : $followingOpen) {
             FollowingSheet(agentId: agentId)
+        }
+        .sheet(item: $editing) { AgentEditor(agent: $0) }
+        .sheet(item: $choosingBrain) { agent in
+            NavigationStack {
+                List { BrainChoices(agent: agent, profile: nil) }
+                    .navigationTitle("This chat")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("Close") { choosingBrain = nil } }
+            }
         }
         .sheet(isPresented: warming || thread != nil || roomId != nil ? .constant(false) : $usageOpen) {
             AgentUsageSheet(agentId: agentId)
@@ -732,7 +744,6 @@ struct ChatView: View {
         /// The agent writing below, and how many are.
         var writing: Agent?
         var writers: Int
-        var mood: Mood
         /// The messages that came since the person scrolled up.
         var new: Int
         var go: () -> Void
@@ -742,8 +753,7 @@ struct ChatView: View {
             Button(action: go) {
                 HStack(spacing: 6) {
                     if let writing {
-                        ThreadView(mood: mood, color: P.thread(writing.color))
-                            .frame(width: 20, height: 10)
+                        AgentThread(agent: writing, width: 21)
                     }
                     Text(words)
                     Image(systemName: "arrow.down")
@@ -1096,7 +1106,7 @@ struct QuoteView: View {
         } label: {
             HStack(spacing: 5) {
                 if let agent {
-                    Image(uiImage: MentionGlyph.thread(agent.outline))
+                    Image(uiImage: MentionGlyph.agent(agent))
                         .renderingMode(.template)
                         .foregroundStyle(color)
                 }
@@ -1301,7 +1311,7 @@ struct PersonMessage: View {
             if let from = message.from, pin == nil {
                 HStack(spacing: Tokens.Space.xs) {
                     if let sender {
-                        Image(uiImage: MentionGlyph.thread(sender.outline))
+                        Image(uiImage: MentionGlyph.agent(sender))
                             .renderingMode(.template)
                             .accessibilityHidden(true)
                     }
@@ -1414,7 +1424,7 @@ private struct ContinueButton: View {
 /// calls quiet, and its answer in a grey bubble, or plain if the person picked that.
 struct Reply: View {
     @Environment(Session.self) private var session
-    @AppStorage(Prefs.replies) private var replies = Prefs.bubbles
+    @AppStorage(Prefs.replies) private var replies = Prefs.plain
     @AppStorage(Prefs.thoughts) private var thoughts = Prefs.thoughtsHidden
     var message: Message
     var agent: Agent?
@@ -1428,7 +1438,8 @@ struct Reply: View {
         let _ = FrameMeter.row()
         #endif
         let model = session.model
-        let laid = parts(message, tools: model.tools, thoughts: thoughts != Prefs.thoughtsHidden)
+        let laid = parts(message, tools: model.tools, thoughts: thoughts != Prefs.thoughtsHidden,
+                         waiting: message.live ? Set(model.approvals.map(\.call)) : [])
         let inlineLinks = model.inline(message)
         let srcAt: Int? = message.sources.isEmpty || pin != nil ? nil : sourcesAt(laid)
         // A reply that's only the line saying its turn went on in the background is
@@ -1438,18 +1449,12 @@ struct Reply: View {
             return false
         }
         VStack(alignment: .leading, spacing: Tokens.Space.s + 2) {
-            if pin == nil && !onlyHanded {
+            if pin == nil && !onlyHanded && (message.routed != nil || model.room != nil || replies == Prefs.bubbles) {
                 HStack(spacing: Tokens.Space.s) {
-                    Group {
-                        if message.live {
-                            ThreadView(mood: model.mood(agent?.id ?? ""), color: P.thread(agent?.color ?? ""))
-                        } else {
-                            // A finished reply's thread is still: a line, with no timeline or
-                            // canvas of its own.
-                            StillThread().stroke(P.thread(agent?.color ?? ""), style: StrokeStyle(lineWidth: Tokens.ThreadStroke.small, lineCap: .round, lineJoin: .round))
-                        }
+                    if let agent {
+                        Image(uiImage: MentionGlyph.agent(agent))
+                            .foregroundStyle(P.thread(agent.color))
                     }
-                    .frame(width: 16, height: 10)
                     // In a group chat, how it came to its agent, which a tap sends elsewhere.
                     if let routed = message.routed {
                         RouteLine(message: message, routed: routed, agent: agent)
@@ -1844,7 +1849,7 @@ struct AskLine: View {
             Button(action: toggle) {
                 HStack(spacing: Tokens.Space.s) {
                     if let agent {
-                        Image(uiImage: MentionGlyph.thread(agent.outline))
+                        Image(uiImage: MentionGlyph.agent(agent))
                             .renderingMode(.template)
                             .foregroundStyle(color)
                             .accessibilityHidden(true)
@@ -1905,19 +1910,25 @@ struct AskLine: View {
 /// A call among a turn's steps, in a line: its kind's icon, then what it did in plain
 /// words and how it went. Tapped, it opens to the call as the chat draws it.
 struct StepRow: View {
+    @Environment(Session.self) private var session
     var tool: Tool?
     var live: Bool
     var open: Bool
     var toggle: () -> Void
 
-    private var running: Bool { tool != nil && tool?.status == nil && live }
+    private var words: String {
+        guard let tool else { return "Tool request" }
+        if tool.status != nil || !live { return tool.didWords }
+        if session.model.approvals.contains(where: { $0.call == tool.call }) { return "Waiting for approval" }
+        return "\(tool.doingWords)…"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             Button(action: toggle) {
                 HStack(spacing: Tokens.Space.s) {
                     if let kind = tool?.icon, !kind.isEmpty { StepIcon(kind: kind) }
-                    Text(running ? "\(tool?.doingWords ?? "Using a tool")…" : tool?.didWords ?? "Used a tool")
+                    Text(words)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .foregroundStyle(P.ink2)

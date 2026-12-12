@@ -4,8 +4,8 @@
 
 Add a phone or a computer from a device that's already signed in:
 
-1. Open **Add a device**: on the desktop, it's in the server popup (click the server's name at the bottom of the sidebar). On the iPhone, it's in **Settings**.
-2. It shows a QR code and a short code, such as `K7QF-M2XD@loom.example.com`, which holds the server's address too. On the new device, scan the QR code with loom on a phone, or paste the code into loom on a computer. **Copy link** gives a `loom://add?…` link instead, which opens loom on that code.
+1. On desktop, choose **Add your phone** under **Settings > Devices**, or click the yarn ball and choose **Add a device**. On the iPhone, **Add a device** is in **Settings**.
+2. On the new iPhone, tap **Scan a code** and point the camera at the QR code. If the camera isn't available, choose **Enter a code instead**. You can also paste the short code, such as `K7QF-M2XD@loom.example.com`, on a computer with **I have a code**. **Copy link** gives a `loom://add?…` link instead.
 3. Both devices show the same four digits. On the device that's signed in, loom asks **Add "MacBook"?**. Choose **Add** if the digits match, or **Not me** if they don't.
 
 A code works once, for ten minutes, and **New code** makes another. An ask no one answers runs out after five minutes. Each device gets a sign-in of its own. **Your devices**, on the same page, lists them with when each was last connected, and **Remove** signs one out.
@@ -20,7 +20,7 @@ The phone reaches it at the server's address, over TLS, as the desktop app does.
 
 ## An instance in the desktop app
 
-The instance listens only on your computer until you turn on **Other devices can reach this computer** on the **Add a device** page. Then it also listens on your network, on port 47420 (or another, if that one's taken), and takes only an encrypted connection there: a [Noise](https://noiseprotocol.org) handshake against the instance's key, which is in the QR code. Nothing reaches the instance on that port without it, and everything after it is encrypted end to end. Windows asks once whether loom may use the network; allow it on private networks.
+The instance listens only on your computer until you turn on **Allow other devices to connect** on the **Devices** page. Then it also listens on your network, on port 47420 (or another, if that one's taken), and takes only an encrypted connection there: a [Noise](https://noiseprotocol.org) handshake against the instance's key, which is in the QR code. Nothing reaches the instance on that port without it, and everything after it is encrypted end to end. Windows asks once whether loom may use the network; allow it on private networks.
 
 - **At home**, the phone reaches the computer over the Wi-Fi.
 - **Away from home**, it goes through [Tailscale](tailscale.md), if you use it: the QR code holds the computer's Tailscale address too, and the phone tries the Wi-Fi first and Tailscale next.

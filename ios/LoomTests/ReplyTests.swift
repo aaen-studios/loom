@@ -76,7 +76,12 @@ import Testing
         let done = reply([.text("text", "Let me turn on HTTPS for port 8444."), tool("t_1"), .text("text", "Done.")])
         #expect(parts(done, tools: [worded]) == [.fold(words: "Took 1 step", working: false, parts: [.tools([1])]), .words([2])])
         #expect(stepCount([.words([0]), .tools([1, 2])]) == 3)
-        #expect(worded.didWords == "Turned on HTTPS for port 8444")
+        #expect(parts(running, tools: [worded], waiting: ["t_1"]) == [.fold(words: "Waiting for approval", working: true, parts: [.tools([1])])])
+        var finished = worded
+        finished.status = "done"
+        #expect(finished.didWords == "Turned on HTTPS for port 8444")
+        finished.status = "denied"
+        #expect(finished.didWords == worded.title)
         #expect(Tool(call: "t_2", run: "r_1", title: "ls", status: nil).didWords == "ls")
     }
 

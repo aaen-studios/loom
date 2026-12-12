@@ -61,6 +61,33 @@ struct WeftView: Equatable, Sendable {
         case px(Double)
     }
 
+    /// A chat reply adds a surface only to unstyled, interactive views, never to a
+    /// chart with tooltips or a view that has its own frame at any breakpoint.
+    var replyCard: Bool {
+        guard width == .fill, dark == nil else { return false }
+        func framed(_ style: WStyle) -> Bool {
+            style.bg != nil || style.bw?.contains(where: { $0 > 0 }) == true ||
+                style.ring != nil || style.shadow?.isEmpty == false
+        }
+        var root = tree
+        while true {
+            if framed(root.s) || root.v.contains(where: { framed($0.s) }) { return false }
+            guard root.c.count == 1 else { break }
+            root = root.c[0]
+        }
+        func controls(_ node: WNode) -> Bool {
+            if node.press != nil || node.drop != nil || node.sort != nil { return true }
+            switch node.kind {
+            case .input, .select, .toggle, .tabs, .box(_, _, .some): return true
+            case .chart(let chart): return chart.pick != nil || chart.brush != nil
+            case .table(_, let rows, _, _, let edit):
+                return edit != nil || rows.contains { row in row.cells.contains { $0.c.contains(where: controls) } }
+            default: return node.c.contains(where: controls)
+            }
+        }
+        return live != nil || controls(tree)
+    }
+
     /// The view a block's `view` holds, or none when it isn't one an app can draw.
     init?(_ v: JSON) {
         guard case .object = v["tree"], let tree = WNode.read(v["tree"]) else { return nil }

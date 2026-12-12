@@ -363,7 +363,13 @@ impl Loom {
     /// with the mark in the ink on it once it's connected (`filled`), else outlined with
     /// the mark in ink. Its mark is the one the instance gave, one colour; else its
     /// initial, drawn the same way.
-    fn spool_logo(&self, mark: Option<&str>, name: &str, size: f32, filled: bool) -> Div {
+    pub(super) fn spool_logo(
+        &self,
+        mark: Option<&str>,
+        name: &str,
+        size: f32,
+        filled: bool,
+    ) -> Div {
         let p = self.p;
         let (bg, edge, ink) = if filled {
             (p.button, p.button, p.button_ink)
@@ -1189,9 +1195,18 @@ impl Loom {
         first: bool,
     ) -> Stateful<Div> {
         let p = self.p;
-        let (tint, outline) = match a {
-            Some(a) => (thread::color(&a.color, p.dark), a.outline()),
-            None => (p.ink_3, None),
+        let mark = match a {
+            Some(a) => crate::loops::agent(
+                a,
+                Mood::Idle,
+                thread::color(&a.color, p.dark),
+                (22., 22.),
+                None,
+            ),
+            None => Icon::new(Ico::Users)
+                .small()
+                .text_color(p.ink_3)
+                .into_any_element(),
         };
         div()
             .id(SharedString::from(id.clone()))
@@ -1201,15 +1216,7 @@ impl Loom {
             .px(px(space::M))
             .py(px(space::S))
             .when(!first, |d| d.border_t_1().border_color(p.line))
-            .child(thread::strand(
-                format!("{id}-thread"),
-                Mood::Idle,
-                tint,
-                outline,
-                22.0,
-                10.0,
-                None,
-            ))
+            .child(mark)
     }
 
     /// An agent as a row of a list of switches: its thread, its name, and whether it has

@@ -13,6 +13,7 @@ import UIKit
 struct DraftCard: View {
     @Environment(Session.self) private var session
     var card: Card
+    var tint: Color
 
     @State private var editing = false
     @State private var rejecting = false
@@ -51,7 +52,7 @@ struct DraftCard: View {
     // MARK: Open
 
     private func open(_ d: Draft) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.bubble, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         return VStack(alignment: .leading, spacing: 0) {
             // The head: the mark, what it is, and the thread a reply goes in.
             HStack(spacing: Tokens.Space.s) {
@@ -150,8 +151,7 @@ struct DraftCard: View {
                 Text(card.error).font(Fonts.caption).foregroundStyle(P.bad).padding(.horizontal, 14).padding(.bottom, 10)
             }
         }
-        .background(shape.fill(P.bg))
-        .overlay(shape.strokeBorder(P.line, lineWidth: 1))
+        .background(shape.fill(tint.opacity(0.07)))
         .clipShape(shape)
     }
 

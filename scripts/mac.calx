@@ -1,9 +1,11 @@
+module scripts.mac
+
 // Packs, signs and notarizes the Mac app (docs/updates.md, "Updates and versions"), on a Mac.
 //
 //     calx scripts/mac.calx app LOOM VERSION OUT_DIR
 //         makes OUT_DIR/loom.app from the program LOOM (desktop/target/release/loom):
 //         its Info.plist with VERSION and the bundle identifier the app uses
-//         (desktop/src/shell.rs, BUNDLE_ID), the icon, loom's sounds (design/sounds),
+//         (desktop/src/shell.rs, BUNDLE_ID), the icon, loom's sounds, the voice libraries
 //         and its signature, with the hardened runtime and what desktop/loom.entitlements
 //         allows. The icon is design/logo/loom.icon compiled by actool into Assets.car,
 //         light with a dark and a tinted look for macOS 26 and later, with the light
@@ -42,10 +44,13 @@ import std.bytes
 import std.crypto
 import std.env
 import std.fs
+import std.hash.{sha256}
 import std.json
 import std.path
 import std.process.{Command, Output, exit}
 import std.thread
+import core.models
+import core.sherpa
 
 const BUNDLE_ID: str = "no.aaenz.loom.desktop"
 const ICON: str = "design/logo/loom.icon"
@@ -164,6 +169,40 @@ fn info_plist(version: String) -> String {
     return "{text}\n"
 }
 
+fn pinned(url: String, hash: str, file: String) ! Error {
+    try Command.new(String("curl")).args([String("-fsSL"), String("--retry"), String("3"), String("-o"), file.copy(), url.copy()]).run()
+    if bytes.hex(sha256(try fs.read(file))) != hash { fail "Wrong SHA-256 for {url}" }
+}
+
+// Sign nested code inside out. sherpa finds ONNX Runtime via @loader_path,
+// so the two libraries must be siblings and signed by the same team as loom.
+fn voice_runtime(bundle: String, stage: String) ! Error {
+    let runtime = try models.runtime_model()
+    let frameworks = "{bundle}/Contents/Frameworks"
+    try fs.make_dir_all(frameworks.copy())
+    for p in models.PIECES {
+        if p.model != runtime { continue }
+        let archive = "{stage}/{p.file}"
+        try pinned(String(p.url), p.sha256, archive.copy())
+        try Command.new(String("tar")).args([String("-xf"), archive, String("-C"), stage.copy()]).run()
+        for name in ["libonnxruntime.dylib", models.MAC_LIBRARY] {
+            let lib = "{frameworks}/{name}"
+            try fs.copy("{stage}/{p.unpack}/lib/{name}", lib.copy())
+            try sign(lib, false)
+        }
+        // Ad hoc signatures have no Team ID. Check the symbols here for those
+        // builds; a release must load them from the hardened process itself.
+        if identity() == none { try sherpa.check_library("{frameworks}/{models.MAC_LIBRARY}") }
+        let notices = "{bundle}/Contents/Resources"
+        let onnx = "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.2"
+        try pinned("https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v{models.SHERPA}/LICENSE", "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30", "{notices}/sherpa-onnx-LICENSE.txt")
+        try pinned("{onnx}/LICENSE", "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c", "{notices}/onnxruntime-LICENSE.txt")
+        try pinned("{onnx}/ThirdPartyNotices.txt", "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2", "{notices}/onnxruntime-ThirdPartyNotices.txt")
+        return
+    }
+    fail "No voice runtime pinned for {runtime}"
+}
+
 fn app(args: List<String>) ! Error {
     if args.len() != 4 { fail "{usage()}" }
     let program = args[1].copy()
@@ -181,6 +220,10 @@ fn app(args: List<String>) ! Error {
     let resources = "{bundle}/Contents/Resources"
     let plist = try fs.temp_dir()
     try Command.new(String("xcrun")).args([String("actool"), String(ICON), String("--compile"), resources.copy(), String("--platform"), String("macosx"), String("--minimum-deployment-target"), String("11.0"), String("--app-icon"), String("loom"), String("--output-partial-info-plist"), "{plist}/partial.plist"]).run()
+    if let err(e) = voice_runtime(bundle.copy(), plist.copy()) {
+        try fs.remove_dir_all(plist)
+        fail "{e}"
+    }
     try fs.remove_dir_all(plist)
     if not fs.exists("{resources}/Assets.car") { fail "actool made no Assets.car from {ICON}" }
     try fs.copy(String(ICNS_LIGHT), "{resources}/loom.icns")
@@ -192,6 +235,9 @@ fn app(args: List<String>) ! Error {
         try fs.copy(wav, "{bundle}/Contents/Resources/{name}")
     }
     try sign(bundle.copy(), true)
+    if identity() != none {
+        try Command.new("{bundle}/Contents/MacOS/loom").arg(String("--check-voice-runtime")).run()
+    }
     println("made {bundle}, loom {version}, signed {signed_how()}")
 }
 

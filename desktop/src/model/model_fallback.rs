@@ -141,12 +141,31 @@ impl Model {
     }
 
     /// What the brain chip says for `agent` in the open chat, whole and with the model
-    /// alone: the fallback's name while the chat is on one, and otherwise the agent's
-    /// pick. None for an agent whose program has nothing to pick.
+    /// alone: the fallback, then the chat's resolved choice, then the program.
     pub fn brain_words(&self, agent: &super::Agent) -> (Option<String>, Option<String>) {
         match self.model_now() {
             Some(now) => (Some(chip_words(now, true)), Some(chip_words(now, false))),
-            None => (agent.picked(), agent.picked_model()),
+            None => {
+                if let Some(program) = self.chat_program() {
+                    if let Some(b) = self.chip.as_ref().filter(|b| {
+                        b.name == program
+                            && self
+                                .chip_key
+                                .as_ref()
+                                .is_some_and(|k| Some(&k.0) == self.conversation().as_ref())
+                    }) {
+                        let words = b.words(false);
+                        if !words.is_empty() {
+                            return (Some(words), b.model().map(|m| m.label(b.selected(m))));
+                        }
+                    }
+                    if program != agent.program || agent.picked().is_none() {
+                        let title = self.program_title(&program);
+                        return (Some(title.clone()), Some(title));
+                    }
+                }
+                (agent.picked(), agent.picked_model())
+            }
         }
     }
 
@@ -267,7 +286,7 @@ mod tests {
                 Some("Sonnet 5.5".into())
             )
         );
-        // Back on its own model, the chip says the agent's pick again.
+        // With no learned models yet, the brain still opens the picker.
         m.take(
             &json!({"t": "core.data", "what": "conversations", "items": [
                 {"id": "c_1", "agent": "a_1", "at": 1, "model_now": null},
@@ -276,7 +295,7 @@ mod tests {
         assert_eq!(m.model_now(), None);
         assert_eq!(
             m.brain_words(&agent),
-            (agent.picked(), agent.picked_model())
+            (Some("Claude".into()), Some("Claude".into()))
         );
     }
 

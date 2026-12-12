@@ -1,7 +1,7 @@
 module core.sherpa
 
 // sherpa-onnx's C API, which runs the voice models on this device (docs/voice.md, "Voice",
-// "On the device"), opened from the library core/models.calx downloaded (std.c), and
+// "On the device"), opened from the library core/models.calx locates (std.c), and
 // run on a thread of its own, so the core's loop goes on while a model loads, writes or
 // speaks. The core sends it jobs and hears what came of them, and the thread wakes the
 // loop when there's something.
@@ -100,6 +100,11 @@ const FUNCTIONS: [str; 21] = [
     "SherpaOnnxVoiceActivityDetectorFlush", "SherpaOnnxDestroySpeechSegment", "SherpaOnnxCreateOfflineTts",
     "SherpaOnnxDestroyOfflineTts", "SherpaOnnxOfflineTtsGenerateWithConfig", "SherpaOnnxDestroyOfflineTtsGeneratedAudio",
 ]
+
+/// Check every symbol used by dictation and speech without loading a model.
+pub fn check_library(path: String) ! String {
+    _ = try open_api(path)
+}
 
 // Opens sherpa-onnx at `path` and finds its functions.
 fn open_api(path: String) -> (Api, CLibrary) ! String {

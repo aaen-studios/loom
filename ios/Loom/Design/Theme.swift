@@ -59,8 +59,8 @@ enum P {
 
     nonisolated(unsafe) private static var threads: [String: Color] = [:]    // drawn on the main thread only
 
-    /// The person's bubble in an agent's chat: the bubble grey with a breath of the
-    /// agent's thread colour, 7% in light and 12% in dark. With Vibrant bubbles it's the
+    /// The person's bubble in an agent's chat: the chat background with a breath of the
+    /// agent's colour, 10% in light and 16% in dark. With Vibrant bubbles it's the
     /// thread colour itself, as saturated as it is, at a lightness of 80% in light and 28%
     /// in dark, where the words read on every colour, as the desktop's `person_bubble`.
     /// Kept per colour, as `thread` is.
@@ -68,12 +68,12 @@ enum P {
         let key = vibrant ? "vibrant:\(name)" : name
         if let kept = personBubbles[key] { return kept }
         let tint = UIColor(thread(name))
-        let light = UIColor(loom: L.bubble), dark = UIColor(loom: D.bubble)
+        let light = UIColor(loom: L.bg), dark = UIColor(loom: D.bg)
         let c = Color(UIColor { traits in
             let isDark = traits.userInterfaceStyle == .dark
             let t = tint.resolvedColor(with: traits)
             if vibrant { return lightness(t, isDark ? 0.28 : 0.8) }
-            return mix(isDark ? dark : light, t, isDark ? 0.12 : 0.07)
+            return mix(isDark ? dark : light, t, isDark ? 0.16 : 0.10)
         })
         personBubbles[key] = c
         return c

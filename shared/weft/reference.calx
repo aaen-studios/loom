@@ -558,7 +558,44 @@ Columns of cards from data, each card moved to another column by dragging it the
 
 ### FormCard
 
-A form with a title, fields and Send. `title`, `note`, `fields` (each `{label, name, kind, value, placeholder, options, required}`; `kind` is `text` (the default), `number`, `date`, `time`, `datetime-local`, `month`, `email`, `tel`, `url`, `textarea`, `select`, `segmented`, `radio`, `checks` (several picks) or `toggle`, and `name` is its label when left out), `send` (the button's words, `Send`), `action` (`reply`, the default, or `agent`).
+Prefer a grouped form, even for many questions. `title`, optional `icon` and `note`, `fields` (as FormGroup), `send` (button text, default `Send`), `action` (`reply` or `agent`). Prefill known answers. Keep related choices together. Use `layout="rows"` only for a list of editable values. Children follow the fields, before the submit button. Put optional notes in `slot="footer"`. No nested forms.
+
+```weft
+<FormCard title="Plan a visit" icon="calendar-days" send="Find trains">
+  <FormGroup title="Journey" fields={[{"label":"From","value":"Bergen"},{"label":"To","value":"Voss"}]} />
+  <FormGroup title="Departure" fields={[{"label":"Day","kind":"date","required":true},{"label":"After","kind":"time","value":"09:00"}]} />
+  <toggle name="direct">Direct trains only</toggle>
+  <FormNote slot="footer" placeholder="Bike, luggage" />
+</FormCard>
+```
+
+### FormHeader
+
+`title`, optional Lucide `icon` and `note` (a place or other useful context). Children sit after the title.
+
+### FormGroup
+
+`title` and `fields` are optional. Each field takes `{label, name, kind, value, placeholder, options, required, icon, group}`. `name` defaults to the label. Use distinct names across the form. A `kind` is `text` (default), `number`, `date`, `time`, `datetime-local`, `month`, `email`, `tel`, `url`, `textarea`, `select`, `segmented`, `radio`, `checks` (several picks) or `toggle`. `options` are words. Adjacent dates, times, numbers and menus share a strip of up to three. Different `group` names start separate strips. A switch can sit beside a text field. Children follow the fields. `layout="rows"` opts into separate rows.
+
+### FormStrip
+
+`fields` as FormGroup. Put a few short related picks together, such as date, time and party size. Give a pick an `icon` for wide views. The strip wraps where space runs out.
+
+### FormRow
+
+`label` and optional `icon` beside your choice of control. `<FormRow label="Name" icon="user"><input name="name" /></FormRow>`.
+
+### FormField
+
+One control without its own heading. `field` is one FormGroup field. Use it in your own layout: `<FormField field={{"label":"Window seat","kind":"toggle","value":true}} />`. Use plain inputs for custom validation, files, ranges or handlers.
+
+### FormNote
+
+An optional note, folded until opened or already filled in. `name` (default `Note`), `label` (default `Add a note`), `placeholder`, `value`. Use `<FormNote slot="footer" />` inside FormCard. Keep required fields visible.
+
+### FormActions
+
+Inside a plain `<form>` use `<FormActions send="Find trains"><FormNote /></FormActions>` for a submit button with your own controls beside it. FormCard already has one.
 
 ### Calendar
 

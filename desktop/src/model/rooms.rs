@@ -576,12 +576,6 @@ impl Model {
         let open = self.open_room.as_deref()?;
         self.room_usage.as_ref().filter(|u| u.room == open)
     }
-
-    /// Changes what an agent is for, the line the router reads.
-    pub fn save_for(&mut self, agent: &str, line: &str) -> Value {
-        let id = self.id("app.agent_for");
-        json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "for": line.trim()}})
-    }
 }
 
 #[cfg(test)]
@@ -618,8 +612,6 @@ mod tests {
         assert_ne!(m.conversation().as_deref(), Some("c_9"));
     }
 
-    // LOO-350: as in an agent's chat, what comes while it's open shows whole, and what
-    // was there when it opened is cut.
     #[test]
     fn a_group_chat_s_live_messages_come_before_once_it_opens_again() {
         let mut m = Model::new();
@@ -637,10 +629,8 @@ mod tests {
         m.take(&json!({"t": "event", "kind": "message.created", "conversation": "c_9", "message": {"id": "msg_2", "role": "agent", "agent": "a_1", "at": 2, "blocks": [{"kind": "text", "text": "Words"}]}}));
         let came = |m: &Model| -> Vec<Came> { m.shown().into_iter().map(|x| x.came).collect() };
         assert_eq!(came(&m), vec![Came::Before, Came::Live]);
-        m.flip_fold("more-msg_1/0");
         m.select(Some("a_1".into()));
         m.show_room("c_9");
-        assert!(m.fold_flips().is_empty());
         m.take(&page(&["msg_1", "msg_2"]));
         assert_eq!(came(&m), vec![Came::Before, Came::Before]);
     }

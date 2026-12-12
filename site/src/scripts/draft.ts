@@ -21,11 +21,22 @@ export function draft(card: HTMLElement) {
 	const fields = [...card.querySelectorAll<HTMLElement>('[data-field]')];
 	const field = (name: string) => fields.find((f) => f.dataset.field === name)!;
 	const first = new Map(fields.map((f) => [f, f.textContent ?? '']));
+	const envelope = card.querySelector<HTMLButtonElement>('[data-envelope]')!;
+	const heading = () => {
+		const full = card.matches('.expanded, .editing');
+		card.querySelector('[data-draft-title]')!.textContent = full ? 'Draft email' : field('subject').textContent || 'Draft email';
+		card.querySelector('[data-draft-kind]')!.textContent = full ? 'Replying in “Boiler service”' : 'Draft';
+	};
+	envelope.onclick = () => {
+		envelope.setAttribute('aria-expanded', String(card.classList.toggle('expanded')));
+		heading();
+	};
 	let timer = 0;
 
 	const clock = () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 	const editing = (on: boolean) => {
 		card.classList.toggle('editing', on);
+		heading();
 		for (const f of fields) f.contentEditable = on ? 'plaintext-only' : 'false';
 		edit.textContent = on ? 'Cancel' : 'Edit';
 		reject.hidden = on;
@@ -66,7 +77,7 @@ export function draft(card: HTMLElement) {
 		if (!b || !card.contains(b)) return;
 		if (b === fold) {
 			answers.hidden = !answers.hidden;
-			fold.textContent = `${answers.hidden ? '›' : '⌄'} The message it answers`;
+			fold.setAttribute('aria-expanded', String(!answers.hidden));
 			return;
 		}
 		if (b.dataset.later) {
@@ -85,7 +96,10 @@ export function draft(card: HTMLElement) {
 			case 'edit':
 				later.hidden = true;
 				editing(!card.classList.contains('editing'));
-				if (!card.classList.contains('editing')) for (const [f, text] of first) f.textContent = text;
+				if (!card.classList.contains('editing')) {
+					for (const [f, text] of first) f.textContent = text;
+					heading();
+				}
 				break;
 			case 'reject':
 				later.hidden = true;

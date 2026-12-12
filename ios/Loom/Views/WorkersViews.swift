@@ -14,8 +14,7 @@ struct WorkersLine: View {
             open = true
         } label: {
             HStack(spacing: Tokens.Space.s) {
-                ThreadView(mood: .idle, color: P.thread(agent.color))
-                    .frame(width: 18, height: 10)
+                AgentThread(agent: agent, width: 22)
                 Text(n == 1 ? "Working on 1 thing" : "Working on \(n) things")
                     .font(Fonts.ui(Tokens.PhoneSize.small, .regular))
                     .foregroundStyle(P.ink2)

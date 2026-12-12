@@ -21,8 +21,6 @@ pub struct Sizes {
     /// How much of `head` a group chat's members line is, with the gap before it.
     pub members: f32,
     pub pins: f32,
-    /// The browser chip: with its word, and its globe alone.
-    pub browser: (f32, f32),
     /// The computer's button, its monitor alone, where the agent has one.
     pub computer: f32,
     /// The brain chip: with its model and its effort, with its model alone, and its
@@ -45,8 +43,6 @@ pub struct Sizes {
 pub enum Step {
     /// The brain chip drops its effort: "Opus 5.5".
     Effort,
-    /// The browser chip drops its word: its globe alone.
-    BrowserWord,
     /// A group chat's head drops how many are in it.
     Members,
     /// The brain chip shows only its program's icon.
@@ -57,9 +53,8 @@ pub enum Step {
     Chevrons,
 }
 
-pub const ORDER: [Step; 6] = [
+pub const ORDER: [Step; 5] = [
     Step::Effort,
-    Step::BrowserWord,
     Step::Members,
     Step::BrainIcon,
     Step::Close,
@@ -81,7 +76,6 @@ pub enum Brain {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Fit {
     pub brain: Brain,
-    pub browser_word: bool,
     pub members: bool,
     /// How far apart the head and the chips are. The context ring sits half that
     /// closer to the chip before it.
@@ -98,7 +92,6 @@ impl Fit {
     /// Everything as it is in a wide window.
     pub const WHOLE: Fit = Fit {
         brain: Brain::Whole,
-        browser_word: true,
         members: true,
         gap: space::L,
         chevrons: true,
@@ -109,7 +102,6 @@ impl Fit {
     fn take(&mut self, step: Step) {
         match step {
             Step::Effort => self.brain = Brain::Model,
-            Step::BrowserWord => self.browser_word = false,
             Step::Members => self.members = false,
             Step::BrainIcon => self.brain = Brain::Icon,
             Step::Close => self.gap = space::S,
@@ -141,11 +133,6 @@ impl Fit {
         };
         let chips = [
             s.pins,
-            if self.browser_word {
-                s.browser.0
-            } else {
-                s.browser.1
-            },
             s.computer,
             match self.brain {
                 Brain::Whole => s.brain.0,
@@ -167,7 +154,6 @@ impl Fit {
         let shorter = |words: f32, most: Option<f32>| most.is_some_and(|n| n < words);
         Cut {
             brain: s.brain.0 > 0.0 && self.brain != Brain::Whole,
-            browser: s.browser.0 > s.browser.1 && !self.browser_word,
             head: shorter(s.name, self.name) || (s.members > 0.0 && !self.members),
             permission: self.permission_shown() && shorter(s.permission_words, self.permission),
         }
@@ -179,8 +165,6 @@ impl Fit {
 pub struct Cut {
     /// The brain chip, without its effort or as its icon alone.
     pub brain: bool,
-    /// The browser chip, as its globe alone.
-    pub browser: bool,
     /// The agent's menu or the group chat's head: its name shortened, or the group
     /// chat's members line gone.
     pub head: bool,
@@ -240,7 +224,6 @@ mod tests {
             name: 50.0,
             members: 0.0,
             pins: 0.0,
-            browser: (0.0, 0.0),
             computer: 0.0,
             brain: (190.0, 110.0, 28.0),
             context: 26.0,
@@ -313,7 +296,6 @@ mod tests {
     fn the_steps_come_in_their_order_and_none_makes_it_wider() {
         let mut s = Sizes {
             pins: 40.0,
-            browser: (80.0, 30.0),
             ..agent()
         };
         s.head += 70.0;
@@ -336,11 +318,10 @@ mod tests {
 
     #[test]
     fn a_step_with_nothing_to_give_is_passed_over() {
-        // An agent's head has no members line, and this one no browser: the steps for
-        // them change nothing, so the next that does is taken.
+        // An agent's head has no members line, so the next step is taken.
         let s = agent();
         let w = widths(&s);
-        assert_eq!((w[1], w[1]), (w[2], w[3]));
+        assert_eq!(w[1], w[2]);
         let at = Sizes {
             room: w[1] - 1.0,
             ..s
@@ -420,7 +401,6 @@ mod tests {
             name: 34.0,
             members: 70.0,
             pins: 40.0,
-            browser: (0.0, 0.0),
             computer: 0.0,
             brain: (0.0, 0.0, 0.0),
             context: 26.0,
@@ -432,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn a_group_chat_drops_its_members_line_after_the_browser() {
+    fn a_group_chat_drops_its_members_line_first() {
         let s = group();
         let whole = Fit::WHOLE.width(&s);
         assert_eq!(whole, 160.0 + 40.0 + 26.0 + 2.0 * 16.0 - 8.0);
@@ -455,9 +435,8 @@ mod tests {
         assert_eq!(f.width(&narrow), 150.0);
     }
 
-    /// At the window's least width (the rail, 56, and the least chat, 420), less the
-    /// window's buttons (122) and the header's padding (32).
-    const NARROWEST: f32 = 56.0 + 420.0 - 56.0 - 122.0 - 32.0;
+    /// The least chat width less window buttons and header padding.
+    const NARROWEST: f32 = 420.0 - 122.0 - 32.0;
 
     #[test]
     fn the_narrowest_window_keeps_an_agents_name_whole() {
@@ -473,7 +452,7 @@ mod tests {
         assert!(f.width(&s) <= s.room);
     }
 
-    /// An agent's header at the narrowest window with pins, the browser, "Asks when it's
+    /// An agent's header at the narrowest window with pins, a computer, "Asks when it's
     /// risky" and a long name.
     fn every_chip() -> Sizes {
         Sizes {
@@ -481,7 +460,7 @@ mod tests {
             head: 70.0 + 125.0,
             name: 125.0,
             pins: 40.0,
-            browser: (80.0, 30.0),
+            computer: 30.0,
             permission: 147.0,
             permission_words: 115.0,
             ..agent()
@@ -495,7 +474,7 @@ mod tests {
         // and the name gets them back: 8 more than its least would have been, 64.
         let s = every_chip();
         let f = fit(&s);
-        assert_eq!((f.brain, f.browser_word), (Brain::Icon, false));
+        assert_eq!(f.brain, Brain::Icon);
         assert_eq!((f.name, f.permission), (Some(64.0), Some(0.0)));
         assert!(!f.permission_shown());
         assert_eq!(f.width(&s), s.room);
@@ -512,14 +491,12 @@ mod tests {
             Fit::WHOLE.width(&s),
             Fit::WHOLE.width(&agent()) + 30.0 + 16.0
         );
-        // At the narrowest window with every other chip too, it stays: the name gives
-        // its room and the gap before it, 38, from the 64 it kept without it.
-        let s = Sizes {
-            computer: 30.0,
-            ..every_chip()
-        };
+        // With the permission already gone, the 30 px button and 8 px gap
+        // shorten the name by exactly 38 px.
+        let mut s = every_chip();
+        s.room -= 38.;
         let f = fit(&s);
-        assert_eq!((f.name, f.permission_shown()), (Some(26.0), false));
+        assert_eq!((f.name, f.permission_shown()), (Some(26.), false));
         assert_eq!(f.width(&s), s.room);
     }
 
@@ -583,7 +560,6 @@ mod tests {
         let s = every_chip();
         let all = Cut {
             brain: true,
-            browser: true,
             head: true,
             permission: false,
         };
@@ -607,7 +583,7 @@ mod tests {
                 ..brain
             }
         );
-        // With no brain chip and no browser, their steps are passed over to close up, and
+        // With no brain chip its steps are passed over to close up, and
         // what isn't there isn't cut.
         let s = Sizes {
             brain: (0.0, 0.0, 0.0),
@@ -618,10 +594,7 @@ mod tests {
             ..s
         };
         let f = fit(&s);
-        assert_eq!(
-            (f.brain, f.browser_word, f.gap),
-            (Brain::Icon, false, space::S)
-        );
+        assert_eq!((f.brain, f.gap), (Brain::Icon, space::S));
         assert_eq!(f.cut(&s), Cut::default());
     }
 

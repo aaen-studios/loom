@@ -28,8 +28,8 @@ The light and dark PNGs are `knot.svg` drawn at each size in its colour (`rsvg-c
 
 ## Drawing it
 
-- **Short tails, one stroke weight**: the tails reach 5.8 and 26.2 on the 32 grid, and the stroke is 3.12, with round caps and joins. Large uses (76 px and up) can go down to 2.64.
-- **The crossing:** the falling stroke passes over the rising one. The gap is cut along the falling stroke, 6.72 wide with round ends, from the loop down to the bottom line and along it to 23.6. `knot.svg` cuts it with a mask, so it works on any background; where there are no masks (Weft), the gap is the same path drawn in the background's colour between the two strokes.
+- **Short tails, one stroke weight**: the tails reach 5.4 and 26.6 on the 32 grid, with a 3.95 stroke and round caps and joins.
+- **The crossing:** the falling stroke passes over the rising one. The mask follows the falling stroke at 7.25 wide, with round ends.
 - **One colour.** The mark is never in an agent's colour in the app's chrome. Colour belongs to agents' threads.
 - **Beside the wordmark** the mark is drawn at 1/1.2 the size it would have alone, so its loop's top sits on the l's top and its line on the baseline. On its own, in an app icon, a tile or a favicon, it fills its box.
 - **The wordmark** is "loom" in Geist SemiBold, tracking −0.035 em, set beside the mark at about 1.5 times the mark's height.

@@ -36,7 +36,7 @@ A routine's run never waits for your answer, since you may not be there. Where i
 
 ## Giving an agent a secret
 
-An agent's settings list the secrets it may use without asking, under **Knows**, each with where: **Anywhere**, or the places you've allowed. **Add** gives it another of your secrets to use anywhere, without asking, whatever its permission mode. **Take off** takes away every place you've allowed for that agent, so it asks again next time. A secluded agent can't use your secrets, so it has no list. On the iPhone, it's **Secrets** in the agent's ⋯ menu.
+An agent's settings list the secrets it may use without asking, under **Connections**, each with where: **Anywhere**, or the places you've allowed. **Add** gives it another of your secrets to use anywhere, without asking, whatever its permission mode. **Take off** takes away every place you've allowed for that agent, so it asks again next time. A secluded agent can't use your secrets, so it has no list. On the iPhone, it's **Secrets** in the agent's ⋯ menu.
 
 ## When an agent needs one you don't keep
 

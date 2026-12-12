@@ -1,51 +1,19 @@
 import SwiftUI
 
 // Live views on the phone (Model/LiveViews.swift says what each shows and sends): the line
-// under one, with its thread mark and its ⋯ menu; the line left in its message when the
+// under one, with its status dot and its ⋯ menu; the line left in its message when the
 // chat draws it at its end or under its header; the header's bar and its sheet; and the
 // list beside the routines in Settings, with each one's page.
 
-/// A live view's thread mark: a short wave in its agent's colour that waves gently while
-/// it's live, faster while it updates, and lies flat in quiet ink while it's paused or
-/// ended. Still with Reduce Motion.
+/// The words carry the status. No animation clock for each live view in a list.
 struct LiveMark: View {
     var motion: LiveMotion
     var color: Color
-    @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
-        let moving = motion != .still && !reduce
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !moving)) { context in
-            Canvas { ctx, size in
-                let t = moving ? context.date.timeIntervalSinceReferenceDate : 0
-                ctx.stroke(Self.path(size, motion: motion, t: t), with: .color(motion == .still ? P.ink3 : color), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
-            }
-        }
-        .frame(width: 16, height: 10)
-        .accessibilityHidden(true)
-    }
-
-    /// One wave along the mark, `t` seconds on: a slow drift while live, a quicker and
-    /// taller one while updating, and a straight line while still.
-    static func path(_ size: CGSize, motion: LiveMotion, t: Double) -> Path {
-        let stroke = 1.6
-        let mid = size.height / 2
-        let lift: Double
-        let speed: Double
-        switch motion {
-        case .still: lift = 0; speed = 0
-        case .live: lift = 0.55; speed = 0.45
-        case .updating: lift = 0.8; speed = 1.6
-        }
-        let steps = 24
-        var p = Path()
-        for i in 0...steps {
-            let u = Double(i) / Double(steps)
-            let y = mid - sin(2 * .pi * (u - t * speed)) * lift * (mid - stroke)
-            let pt = CGPoint(x: stroke / 2 + u * (size.width - stroke), y: y)
-            if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
-        }
-        return p
+        Circle().fill(motion == .still ? P.ink3 : color)
+            .frame(width: 7, height: 7)
+            .accessibilityHidden(true)
     }
 }
 

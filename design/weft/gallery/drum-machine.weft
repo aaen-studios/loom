@@ -20,7 +20,7 @@
           <text class="text-lg font-semibold tracking-tight">drum machine</text>
           <box class="flex-1" />
           <text class="font-mono text-[13px] text-ink-2 mr-3">102 bpm</text>
-          <box class="size-8 rounded-full bg-button items-center justify-center" label={state.playing ? "Pause" : "Play"} onClick={() => (state.playing = !state.playing)}>
+          <box class="size-8 rounded-full bg-button items-center justify-center" aria-label={state.playing ? "Pause" : "Play"} onClick={() => (state.playing = !state.playing)}>
             <icon name={state.playing ? "pause" : "play"} class="size-3 text-button-ink" />
           </box>
         </row>
@@ -28,7 +28,7 @@
           <row class="items-center">
             <text class="w-10 sm:w-[52px] font-mono text-xs text-ink-2">{name}</text>
             {state.grid[r].map((on, i) => (
-              <box step={`beat ${i}`} label={`${name} ${i + 1}`} onClick={() => (state.grid[r][i] = !on)}
+              <box step={`beat ${i}`} aria-label={`${name} ${i + 1}`} onClick={() => (state.grid[r][i] = !on)}
                 class={`size-3.5 sm:size-[26px] rounded-[4px] sm:rounded-md transition ${i === 0 ? "" : i % 4 === 0 ? "ml-1.5 sm:ml-3" : "ml-0.5 sm:ml-1.5"} ${on ? `bg-${color} current:scale-110 ${state.playing ? "opacity-60 current:opacity-100" : ""}` : "bg-raised-2 current:bg-active current:ring-1 current:ring-line-strong"}`} />
             ))}
           </row>

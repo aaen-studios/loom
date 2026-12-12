@@ -243,7 +243,7 @@ impl Loom {
             .min_h(px(control::BUTTON))
             .flex()
             .items_center()
-            .text_size(px(size::HEADING - 2.0))
+            .text_size(px(22.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(self.p.ink)
             .child(page.title)
@@ -338,7 +338,7 @@ impl Loom {
                 .pt(px(space::XL))
                 .px(px(space::XL))
                 .pb(px(space::XL))
-                .child(title)
+                .child(div().pr(px(81.)).child(title))
                 .children(find)
                 .child(boxed),
         )
@@ -601,7 +601,8 @@ impl Loom {
                 canvas(
                     |_, _, _| {},
                     move |b, _, window, _| {
-                        let (r, bt) = (b.right().as_f32() - 3.0, b.bottom().as_f32() - 3.0);
+                        let inset = folio::POPUP_RADIUS * 0.4;
+                        let (r, bt) = (b.right().as_f32() - inset, b.bottom().as_f32() - inset);
                         for k in [8.0, 4.0] {
                             let mut line = PathBuilder::stroke(px(1.0));
                             line.move_to(point(px(r - k), px(bt)));

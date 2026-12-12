@@ -1,8 +1,10 @@
 # Settings
 
-The gear at the bottom of the sidebar opens Settings, as a popup over the chat. Its pages are down the left, under three headings:
+Click the sliders beside the server to open **Main settings**. Next time, Settings opens on the page you left. The common pages stay on the left. In a narrow window, use **Settings** to go back to the page list. On wide windows, the button next to Close moves Settings beside the chat.
 
-- **You**: About you, Appearance, Chat, App & notifications, and Voice.
+Search for a setting or choose **All settings** to see the other pages:
+
+- **You**: About you, Appearance, Chat, Notifications and sounds, and Voice.
 - **Agents**: Defaults, Brains, Skills, Spools, Chat apps, Secrets and Plugins.
 - **Work**: Routines and Tasks.
 
@@ -22,7 +24,7 @@ Brains, Skills, Spools' Installed, Chat apps and Routines list theirs down the l
 
 The search at the top finds a page by its name or by what's on it: "dark" finds Appearance, and "steer", "group chats" or "bugs" finds Defaults. The names of pages that moved find where they went: "rules" finds Defaults, "emoji" Appearance, "import" About you, "proposals" Skills and About you, and "mcp" Spools.
 
-What's about the server rather than you (Add a device, People, Move, Add a server) is in the server popup instead. Click the server's name at the bottom of the sidebar to open it.
+Choose **Add your phone** in Devices to [pair a device](phones.md). The yarn ball at the top left also has **Add a device**, People, Move and Add a server.
 
 For the server's owner or an admin, its **This server** page has **Storage**: how much of the server's disk is free, and **Free up space**, which first lists what it would remove, old loom images on the server and old app updates on this computer, each with its size, then **Cancel** and **Remove**. Loom also removes these itself after an update, and once a day.
 
@@ -30,14 +32,15 @@ This server also has **Usage counts**: whether your server sends loom.rip a few 
 
 ## This device's settings
 
-Appearance (but your emoji), Chat, App & notifications, and Voice's two Shortcuts and Hold to talk belong to the device you set them on, not to your account. They're kept in `prefs.json` in the app's data folder, so your laptop and your desktop can each be set their own way.
+Main settings, Appearance (except your emoji), Chat, Notifications and sounds, and Voice's Shortcuts and Hold to talk belong to this device. They're kept in `prefs.json` in the app's data folder.
 
 Everything else in Settings is kept on the instance, so every device you sign in on has it.
 
 ## Appearance
 
-- **Theme**: System (it follows Windows or macOS), Light or Dark.
-- **Chat text**: Small, Default or Large.
+- **Theme**: choose System, Light or Dark. The icon and name are one button. The window and its icon change together on Windows and macOS. Linux launchers use the installed icon.
+- **Interface size**: 80% to 150%, the same as in Main settings.
+- **Chat text**: 12 to 24 px, the same as in Main settings.
 - **Fonts**: the words in loom's own font, Geist, or the system's, and code in Geist Mono or the system's monospace font.
 
 ### Emoji
@@ -56,7 +59,7 @@ The rest belong to this device:
 Under **Messages**:
 
 - **Chat width**: Normal, Comfortable or Full width, how wide the chat's column grows. Normal is the default.
-- **Agent replies**: **Bubbles**, where an agent's answer sits in a grey bubble, or **Plain**, as text in the column. Bubbles are the default.
+- **Agent replies**: **Plain**, as text in the column, or **Bubbles**, where an agent's answer sits in a grey bubble. Plain is the default on desktop.
 - **Vibrant bubbles**: your messages sit in the agent's own colour, light in the light theme and deep in the dark, rather than a touch of it. Off by default.
 - **Tool calls**: how much of an agent's work a reply shows. **Hidden** shows none, not even one that failed: the agent tells you itself when a failure matters. **Folded** puts each run of calls on one line, which opens to show each. **Every call** shows each on its own line. Hidden is the default.
 - **Thoughts**: whether a reply shows an agent's thinking. **Hidden** shows none, **Folded** puts each under Thought, to open, and **Open** shows each open. Hidden is the default.
@@ -68,17 +71,32 @@ Under **Composer**:
 
 - **Send with Ctrl+Enter**: Enter makes a new line, and Ctrl+Enter sends. Off by default, so Enter sends and Shift+Enter makes a new line.
 
-Under **Sidebar**:
+**Shortcuts** lists the keys for this computer. Ctrl+/ (⌘/ on a Mac) opens the searchable list.
+
+Also under **Messages**:
 
 - **Search in the sidebar**: a search box over the agents that finds words in every chat. Off by default; Ctrl+Shift+F (⌘⇧F on a Mac) opens it either way.
 
-## App & notifications
+## Main settings
+
+- **Interface size** scales the whole window's contents from 80% to 150%, in steps of 5%.
+- **Chat text** changes both sides of the conversation from 12 to 24 px, before interface scaling. The default is 16 px.
+- **Theme** follows the system or stays light or dark.
 
 Under **This computer**:
 
 - **Start at login**: loom starts when you log in, in the tray.
 - **Keep running when closed**: closing the window keeps loom in the tray, so routines and replies go on. On by default. Turn it off and closing the window quits loom. On Linux the tray needs a bar that shows tray icons, as Omarchy's, KDE's and waybar do, and without one closing the window quits loom.
-- **Keep the computer awake while an agent works**: the computer doesn't sleep while one is working.
+- **Stay awake while agents work**: the computer doesn't sleep while one is working.
+
+Under **Updates**:
+
+- **Check for updates** looks for a new version now. Loom also checks every few hours.
+- **Automatic updates** installs new versions while loom is in the tray and no agent is working. If a version failed to start, the update icon offers it with the reason, but loom waits for a newer version before trying again automatically.
+
+**What's new** opens the release notes. **About loom** has the credits for [Twemoji](https://github.com/jdecked/twemoji), © Twitter, Jason Sofonia and Justine De Caires, under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+## Notifications and sounds
 
 Under **Notifications**:
 
@@ -101,13 +119,6 @@ Under **Sounds**:
 - **Quiet hours**: from and to, 22:00 to 07:30 to start with, and their switch. In quiet hours only your own Message sent and dictation sound. Off.
 
 On Windows, loom's sounds stay silent while Focus Assist or Do Not Disturb is on. On a Mac and an iPhone, Focus silences them as it does any app's. To quiet one agent everywhere, its ⋯ menu has **Mute sounds**; a muted agent has a bell with a line through it in the sidebar, and its notifications still come.
-
-Under **Updates**:
-
-- Loom's version, and **Check now**. Loom also looks for a new version every few hours.
-- **Update on its own**: a new version goes in by itself, while loom is in the tray and no agent is working. Otherwise the sidebar offers it, to restart into. A version that didn't start when it went in isn't put in again by itself: the update icon still offers it, saying why it didn't start, and a newer version goes in by itself as usual.
-
-Under **Credits**: the emoji are [Twemoji](https://github.com/jdecked/twemoji), © Twitter, Jason Sofonia and Justine De Caires, under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Voice
 
@@ -134,7 +145,7 @@ Under **Live**, for live mode, which the black button at the end of the message 
 - **Shortcut**: Ctrl+Shift+Space starts and ends live mode, or Off. Ctrl+Shift+Space to start with; picking it here sets Dictation's Shortcut to Off.
 - **Talk over a reply to stop it**: speaking while the agent speaks stops its reply and starts your turn. On.
 - **Send when I stop talking**: after 0.5 s, 0.8 s or 1.2 s of quiet, what you said goes to the agent. 0.8 s to start with.
-- **Show what's said**: the words show under the thread as they're said. On.
+- **Show what's said**: the words show as they're said. On.
 
 An agent can set these up for you: its card in the reply has the same tile and rows, and asks for a key there when the service needs one it doesn't have. Agents never see a key.
 

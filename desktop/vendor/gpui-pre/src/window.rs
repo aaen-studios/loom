@@ -1343,6 +1343,8 @@ pub struct Window {
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
+    // loom: application zoom is independent of the current monitor's density.
+    pub(crate) ui_zoom: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
@@ -2318,7 +2320,9 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        window.dispatch_event(event.into_layout_pixels(window.ui_zoom), cx)
+                    })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -2469,6 +2473,7 @@ impl Window {
             modifiers,
             capslock,
             scale_factor,
+            ui_zoom: 1.,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
@@ -3080,11 +3085,7 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        self.scale_factor = self.platform_window.scale_factor();
-        self.viewport_size = self.platform_window.content_size();
-        self.mouse_position = self.platform_window.mouse_position();
-
-        self.refresh();
+        self.refresh_viewport();
 
         self.bounds_observers
             .clone()
@@ -3306,7 +3307,7 @@ impl Window {
 
     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
     pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
+        self.platform_window.show_window_menu(position * self.ui_zoom)
     }
 
     /// Handle window movement for Linux and macOS.
@@ -3405,6 +3406,23 @@ impl Window {
     /// be rendered as two pixels on screen.
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    /// loom: resize the logical viewport without resizing the native window.
+    pub fn set_ui_zoom(&mut self, zoom: f32) {
+        if zoom != self.ui_zoom && zoom.is_finite() && zoom > 0. {
+            self.ui_zoom = zoom;
+            // The OS window has not moved. Its bounds observers may include
+            // the view setting the zoom, which cannot be reentered here.
+            self.refresh_viewport();
+        }
+    }
+
+    fn refresh_viewport(&mut self) {
+        self.scale_factor = self.platform_window.scale_factor() * self.ui_zoom;
+        self.viewport_size = self.platform_window.content_size().map(|n| n / self.ui_zoom);
+        self.mouse_position = self.platform_window.mouse_position() / self.ui_zoom;
+        self.refresh();
     }
 
     /// Overrides the display scale factor for tests.
@@ -7314,7 +7332,7 @@ impl Window {
         self.on_next_frame(|window, cx| {
             if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                 if let Some(bounds) = input_handler.selected_bounds(window, cx) {
-                    window.platform_window.update_ime_position(bounds);
+                    window.platform_window.update_ime_position(bounds.map(|n| n * window.ui_zoom));
                 }
                 window.platform_window.set_input_handler(input_handler);
             }

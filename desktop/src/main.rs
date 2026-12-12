@@ -13,6 +13,7 @@ mod eyedropper;
 mod inline_page;
 #[cfg(test)]
 mod key_select_tests;
+mod loops;
 #[cfg(target_os = "macos")]
 mod mac;
 mod meter;
@@ -173,6 +174,10 @@ pub const VERSION: &str = match option_env!("LOOM_VERSION") {
 };
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--check-voice-runtime") {
+        std::process::exit(core::check_voice_runtime());
+    }
     // On Linux: Wayland, or X11 where Wayland's socket isn't there (shell.rs).
     #[cfg(target_os = "linux")]
     shell::pick_display();
@@ -392,6 +397,7 @@ gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
         Paperclip,
+        PanelLeft,
         FileText,
         Settings,
         ArrowLeft,

@@ -3,13 +3,14 @@
 //! picked, and whether a row has changes not saved, for its dot.
 
 use super::*;
-use crate::model::drafts::{self, Form, Page, RoutineDraft};
+use crate::model::drafts::{self, Form, Page, ProfileDraft, RoutineDraft};
 
 /// The kinds of form whose drafts are kept on the popup's page `screen`: Skills has the
 /// skills and what's proposed at the top of its list, and Spools' Installed the person's
 /// MCP servers.
 pub(super) fn draft_pages(screen: Screen) -> &'static [Page] {
     match screen {
+        Screen::EditAgent => &[Page::Agents],
         Screen::Programs => &[Page::Brains],
         Screen::Skills => &[Page::Skills, Page::Proposals],
         Screen::Installed => &[Page::Mcp],
@@ -70,6 +71,16 @@ impl Loom {
         let text = |s: &Entity<InputState>| s.read(cx).value().to_string();
         let area = |s: &Entity<TextareaState>| s.read(cx).value().to_string();
         Some(match page {
+            Page::Agents => {
+                let [name, role, instructions] = &self.profile_base;
+                let changed =
+                    |value: &str, original: &str| (value != original).then(|| value.to_owned());
+                Form::Profile(ProfileDraft {
+                    name: changed(&self.edit_name_in.read(cx).value(), name),
+                    role: changed(&self.for_in.read(cx).value(), role),
+                    instructions: changed(&self.instructions_in.read(cx).value(), instructions),
+                })
+            }
             Page::Mcp => Form::Fields(vec![
                 text(&self.mcp_name_in),
                 text(&self.mcp_cmd_in),
@@ -141,6 +152,22 @@ impl Loom {
     fn put_form(&mut self, page: Page, form: Form, window: &mut Window, cx: &mut Context<Self>) {
         let at = |f: &[String], i: usize| f.get(i).cloned().unwrap_or_default();
         match (page, form) {
+            (Page::Agents, Form::Profile(d)) => {
+                let [name, role, instructions] = &self.profile_base;
+                put(
+                    &self.edit_name_in,
+                    d.name.as_deref().unwrap_or(name),
+                    window,
+                    cx,
+                );
+                put(&self.for_in, d.role.as_deref().unwrap_or(role), window, cx);
+                put_area(
+                    &self.instructions_in,
+                    d.instructions.as_deref().unwrap_or(instructions),
+                    window,
+                    cx,
+                );
+            }
             (Page::Mcp, Form::Fields(f)) => {
                 put(&self.mcp_name_in, &at(&f, 0), window, cx);
                 put(&self.mcp_cmd_in, &at(&f, 1), window, cx);

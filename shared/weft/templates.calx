@@ -4,7 +4,7 @@ module shared.weft.templates
 // which every view can use by name. An agent reads one with weft_guide.
 
 // Their names, in the order the spec lists them.
-pub const NAMES: str = "Stat Stats Dashboard Report Compare Timeline Steps Kanban FormCard Calendar Gallery Receipt"
+pub const NAMES: str = "Stat Stats Dashboard Report Compare Timeline Steps Kanban FormCard FormHeader FormGroup FormStrip FormRow FormField FormNote FormActions Calendar Gallery Receipt"
 
 // A Steps item's meta longer than this, in characters, goes on its own line
 // under the title (`meta_under`, set by the build), so it can't crush the
@@ -13,13 +13,13 @@ pub const STEPS_META_LONG: usize = 24
 
 pub const SOURCE: str = #"
 <component name="Stat" props="label value? delta? tone=neutral trend? icon? note? data? sum? avg? count? field? format? unit?">
-  <col class="gap-1 p-4 rounded-card bg-raised min-w-0">
-    <row class="gap-1.5 text-sm text-ink-3">
+  <col class="gap-1 min-w-0">
+    <row class="gap-1.5 text-sm text-ink-2">
       <icon if="icon" name="{icon}" size="14" />
       <text class="truncate">{label}</text>
     </row>
     <row class="items-end justify-between gap-3">
-      <text class="text-2xl font-semibold tabular-nums leading-tight">{value}</text>
+      <text class="text-xl sm:text-2xl font-semibold tabular-nums leading-tight">{value}</text>
       <chart if="trend" type="sparkline" class="flex-1 min-w-0 max-w-20 h-8" data={trend} colors="{tone == 'neutral' ? 'accent' : tone}" />
     </row>
     <text if="delta" class="text-sm font-medium {tone == 'neutral' ? 'text-ink-2' : 'text-' + tone}">{delta}</text>
@@ -136,33 +136,102 @@ pub const SOURCE: str = #"
   </row>
 </component>
 
-<component name="FormCard" props="title fields note? send=Send action=reply">
-  <form action="{action}" class="gap-3 p-4 rounded-card bg-raised">
-    <col class="gap-0.5">
-      <h3>{title}</h3>
-      <text if="note" class="text-sm text-ink-3">{note}</text>
-    </col>
-    <box each="fields">
-      <toggle if="item.kind == 'toggle'" name="{item.name || item.label}" on={item.value} required={item.required == true}>{item.label}</toggle>
-      <label if="item.kind != 'toggle'">{item.label}
-        <textarea if="item.kind == 'textarea'" name="{item.name || item.label}" value="{item.value}" placeholder="{item.placeholder}" rows="3" required={item.required == true} />
-        <select if="item.kind == 'select'" name="{item.name || item.label}" value="{item.value}" required={item.required == true}>
-          <option each="item.options" as="option">{option}</option>
-        </select>
-        <segmented if="item.kind == 'segmented'" name="{item.name || item.label}" value="{item.value}">
-          <option each="item.options" as="option">{option}</option>
-        </segmented>
-        <radio if="item.kind == 'radio'" name="{item.name || item.label}" required={item.required == true}>
-          <option each="item.options" as="option">{option}</option>
-        </radio>
-        <select if="item.kind == 'checks'" multiple name="{item.name || item.label}" required={item.required == true}>
-          <option each="item.options" as="option">{option}</option>
-        </select>
-        <input if="item.kind != 'textarea' && item.kind != 'select' && item.kind != 'segmented' && item.kind != 'radio' && item.kind != 'checks'" type="{item.kind || 'text'}" name="{item.name || item.label}" value="{item.value}" placeholder="{item.placeholder}" required={item.required == true} />
-      </label>
-    </box>
-    <button type="submit" variant="primary" class="self-end">{send}</button>
+<component name="FormCard" props="title fields? note? icon? send=Send action=reply layout=grouped">
+  <form action="{action}" class="p-3.5 sm:p-5 rounded-3xl {layout == 'rows' ? 'bg-bg border border-line' : 'bg-accent/5'}">
+    <FormHeader title="{title}" note="{note}" icon="{icon}" />
+    <FormGroup if="fields" layout="{layout}" fields={fields} />
+    <slot />
+    <FormActions send="{send}"><slot name="footer" /></FormActions>
   </form>
+</component>
+
+<component name="FormHeader" props="title note? icon?">
+  <row class="gap-3 mb-1">
+    <row if="icon" class="size-11 shrink-0 justify-center rounded-2xl bg-accent/10 text-accent">
+      <icon name="{icon}" size="22" />
+    </row>
+    <col class="min-w-0 flex-1">
+      <h3>{title}</h3>
+      <text if="note" class="text-ink-2">{note}</text>
+    </col>
+    <slot />
+  </row>
+</component>
+
+<component name="FormGroup" props="title? fields? layout=grouped">
+  <col class="{layout == 'rows' ? 'gap-0' : 'gap-3'}">
+    <h5 if="title">{title}</h5>
+    <col each="bands" as="band">
+      <FormStrip if="band.strip" fields={band.strip} />
+      <FormNote if="band.note" label="{band.note.label}" name="{band.note.name || band.note.label}" placeholder="{band.note.placeholder}" />
+      <FormRow if="band.row" label="{band.row.label}" icon="{band.row.icon}"><FormField field={band.row} /></FormRow>
+      <col if="band.block" class="p-3 gap-2 rounded-2xl bg-bg">
+        <text class="text-sm text-ink-2">{band.block.label}</text>
+        <FormField field={band.block} />
+      </col>
+      <row if="band.line" class="flex-col items-stretch sm:flex-row sm:items-center gap-2 sm:gap-5">
+        <row class="gap-3 px-3 py-1 rounded-xl min-w-0 sm:flex-1 bg-bg">
+          <text class="text-ink-2">{band.line.label || band.line.name}</text>
+          <col class="flex-1 min-w-0"><FormField field={band.line} /></col>
+        </row>
+        <FormField if="band.toggle" field={band.toggle} class="px-1 sm:min-w-36" />
+      </row>
+      <FormField if="band.single" field={band.single} class="{layout == 'rows' ? 'border-t border-line min-h-12' : 'px-1'}" />
+    </col>
+    <slot />
+  </col>
+</component>
+
+<component name="FormStrip" props="fields">
+  <row class="items-stretch flex-wrap py-2 rounded-2xl bg-bg">
+    <row each="fields" class="flex-1 {item.kind == 'date' ? 'min-w-[130px]' : 'min-w-[78px]'} px-2 sm:px-4 gap-2 {item.first ? '' : 'border-l border-line'}">
+      <icon if="item.icon" name="{item.icon}" class="hidden sm:block text-ink-2 shrink-0" size="18" />
+      <col class="flex-1 min-w-0">
+        <text class="text-xs sm:text-sm text-ink-2">{item.label}</text>
+        <FormField field={item} class="font-medium text-base sm:text-lg" />
+      </col>
+    </row>
+  </row>
+</component>
+
+<component name="FormRow" props="label icon?">
+  <row class="gap-2 py-1.5 min-h-12 border-t border-line">
+    <icon if="icon" name="{icon}" size="17" class="hidden sm:block text-ink-2 shrink-0" />
+    <text class="flex-1 min-w-0">{label}</text>
+    <col class="w-40 sm:w-48 max-w-[60%] min-w-0"><slot /></col>
+  </row>
+</component>
+
+<component name="FormField" props="field">
+  <toggle if="field.kind == 'toggle'" class="flex-row-reverse items-center min-h-9" name="{field.name || field.label}" on={field.value || false} required={field.required == true}>{field.label}</toggle>
+  <textarea if="field.kind == 'textarea'" class="rounded-xl border-0 text-base" aria-label="{field.label}" name="{field.name || field.label}" value="{field.value}" placeholder="{field.placeholder}" rows="3" required={field.required == true} />
+  <select if="field.kind == 'select'" class="min-w-0 px-0 border-0 text-base" aria-label="{field.label}" name="{field.name || field.label}" value="{field.value || field.options.0}" required={field.required == true}>
+    <option each="field.options" as="option">{option}</option>
+  </select>
+  <segmented if="field.kind == 'segmented'" aria-label="{field.label}" name="{field.name || field.label}" value="{field.value || field.options.0}" required={field.required == true}>
+    <option each="field.options" as="option">{option}</option>
+  </segmented>
+  <radio if="field.kind == 'radio'" aria-label="{field.label}" name="{field.name || field.label}" value={field.value} required={field.required == true}>
+    <option each="field.options" as="option">{option}</option>
+  </radio>
+  <select if="field.kind == 'checks'" multiple aria-label="{field.label}" name="{field.name || field.label}" value={field.value} required={field.required == true}>
+    <option each="field.options" as="option">{option}</option>
+  </select>
+  <input if="field.kind != 'toggle' && field.kind != 'textarea' && field.kind != 'select' && field.kind != 'segmented' && field.kind != 'radio' && field.kind != 'checks'" class="min-w-0 px-0 border-0 text-base" aria-label="{field.label}" type="{field.kind || 'text'}" name="{field.name || field.label}" value="{field.value}" placeholder="{field.placeholder}" required={field.required == true} />
+</component>
+
+<component name="FormNote" props="name=Note label? placeholder? value?">
+  <details open={value ? true : false} class="grow min-w-28 text-ink-2">
+    <summary>{label || 'Add a note'}</summary>
+    <textarea name="{name}" aria-label="{name}" class="rounded-xl border-0 text-base" placeholder="{placeholder}" value="{value}" rows="3" />
+  </details>
+</component>
+
+<component name="FormActions" props="send=Send">
+  <row class="gap-3 flex-wrap justify-end mt-1">
+    <slot /><slot name="footer" />
+    <button type="submit" variant="primary" class="h-9 px-4 max-w-full rounded-xl text-base">{send}</button>
+  </row>
 </component>
 
 <component name="Calendar" props="month? week? events? today? title?">

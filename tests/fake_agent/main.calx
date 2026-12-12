@@ -599,6 +599,12 @@ fn config_options(values: Map<String, String>) -> Json {
 
 // The values option `id` offers.
 fn offered(id: String) -> List<String> {
+    if id == "model" and env.args().contains(String("--catalog")) {
+        var all = List<String>()
+        for i in 1..171 { all.push("choice-{i}") }
+        all.push(String("GPT-6.3 Astra"))
+        return all
+    }
     if id == "model" { return [String("fake-1"), String("fake-2")] }
     if id == "effort" { return [String("low"), String("medium"), String("high")] }
     return List<String>()
@@ -607,6 +613,9 @@ fn offered(id: String) -> List<String> {
 fn config_option(values: Map<String, String>, id: str, name: str, category: str) -> Json {
     var options = List<Json>()
     for v in offered(String(id)) {
+        if id == "effort" and v == "low" {
+            if let m = values.find(String("model")) { if m == "GPT-6.3 Astra" { continue } }
+        }
         var o = LinkedMap<String, Json>()
         o.insert("value", js(v.copy()))
         o.insert("name", js("{name} {v}"))
@@ -641,7 +650,7 @@ fn at_path(j: Json, a: str, b: str, c: str) -> Json {
 
 fn config_default() -> Map<String, String> {
     var m = Map<String, String>()
-    m.insert(String("model"), String("fake-1"))
+    m.insert(String("model"), if env.args().contains(String("--catalog")) { String("choice-1") } else { String("fake-1") })
     m.insert(String("effort"), String("medium"))
     return m
 }

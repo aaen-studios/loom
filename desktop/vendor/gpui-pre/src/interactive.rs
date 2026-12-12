@@ -849,6 +849,49 @@ pub enum PlatformInput {
 }
 
 impl PlatformInput {
+    // loom: convert only at the platform boundary. Events synthesized inside
+    // GPUI (including touch recognition and accessibility clicks) use layout pixels.
+    pub(crate) fn into_layout_pixels(mut self, zoom: f32) -> Self {
+        if zoom == 1. {
+            return self;
+        }
+        let scale = zoom.recip();
+        match &mut self {
+            Self::MouseDown(e) => e.position *= scale,
+            Self::MouseUp(e) => e.position *= scale,
+            Self::MouseMove(e) => e.position *= scale,
+            Self::MouseExited(e) => e.position *= scale,
+            Self::MousePressure(e) => e.position *= scale,
+            Self::Pinch(e) => e.position *= scale,
+            Self::Scroll(e) => {
+                e.position *= scale;
+                if let ScrollDelta::Pixels(delta) = &mut e.delta {
+                    *delta *= scale;
+                }
+            }
+            Self::Touch(e) => {
+                e.position *= scale;
+                e.predicted_position = e.predicted_position.map(|p| p * scale);
+            }
+            Self::BackGesture(e) => e.start_position *= scale,
+            Self::LongPress(e) => {
+                e.start_position *= scale;
+                e.position *= scale;
+            }
+            Self::TouchDrag(e) => {
+                e.start_position *= scale;
+                e.position *= scale;
+            }
+            Self::FileDrop(
+                FileDropEvent::Entered { position, .. }
+                | FileDropEvent::Pending { position }
+                | FileDropEvent::Submit { position },
+            ) => *position *= scale,
+            _ => {}
+        }
+        self
+    }
+
     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
         match self {
             PlatformInput::KeyDown { .. } => None,

@@ -43,6 +43,7 @@ pub fn out_of_usage(message: String) -> bool {
 
 // A program as the chat names it.
 pub fn title(program: String) -> String {
+    if program == "devin" { return String("Devin") }
     if program == "claude" { return String("Claude Code") }
     if program == "codex" { return String("Codex") }
     if program == "opencode" { return String("OpenCode") }

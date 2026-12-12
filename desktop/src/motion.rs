@@ -20,6 +20,31 @@ pub const HOVER: f32 = 0.12;
 /// How long a switch takes to slide, in seconds.
 pub const SLIDE: f32 = 0.16;
 
+/// Track a change of page, not its contents. A streamed update, a resize,
+/// or a switch flipping must not restart the slide.
+#[derive(Default)]
+pub struct Navigation<T> {
+    current: Option<T>,
+    previous: Option<(T, Instant)>,
+}
+
+impl<T: Copy + Eq> Navigation<T> {
+    pub fn change(&mut self, page: Option<T>, cx: &App) -> Option<(T, f32)> {
+        if self.current != page {
+            self.previous = self.current.zip(page).map(|(old, _)| (old, Instant::now()));
+            self.current = page;
+        }
+        let (old, at) = self.previous?;
+        let t = at.elapsed().as_secs_f32() / 0.23;
+        if t >= 1. || cx.reduce_motion() {
+            self.previous = None;
+            return None;
+        }
+        MOVING.with(|m| m.set(true));
+        Some((old, ease(t)))
+    }
+}
+
 struct Level {
     on: bool,
     from: f32,
@@ -130,6 +155,14 @@ pub fn arrive(key: &SharedString, secs: f32) -> f32 {
         });
     });
     level(key, true, secs)
+}
+
+pub fn enter(key: &'static str, cx: &App) -> f32 {
+    if cx.reduce_motion() {
+        1.
+    } else {
+        arrive(&key.into(), 0.15)
+    }
 }
 
 /// Whether the pointer is over the thing under `key`.

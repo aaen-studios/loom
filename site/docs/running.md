@@ -104,4 +104,4 @@ In the desktop app, choose **This computer**. The instance runs inside the app, 
 
 - `loom export FILE` writes the whole instance, secrets and all, to a `.tar.zst` file while it runs. Keep it as safe as the instance. `loom import FILE` makes a new instance from one.
 - `loom serve --backups DIR` writes one every day and keeps the newest seven.
-- To move an instance to another machine, run `loom receive` there. It prints a move code. Then, in the app, open **Move** in the server popup (click the server's name at the bottom of the sidebar), and give the new place's address and the move code. Everything goes, encrypted, and your apps follow by themselves.
+- To move an instance to another machine, run `loom receive` there. It prints a move code. Then, in the app, open **Move** in the server popup (click the yarn ball at the top left), and give the new place's address and the move code. Everything goes, encrypted, and your apps follow by themselves.

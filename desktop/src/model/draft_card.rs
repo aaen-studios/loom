@@ -1,7 +1,7 @@
 //! A draft card (docs/agents-that-do-things.md, "Drafts"): an email or a message an agent proposes, which
 //! the person sends, edits or rejects, and which loom sends as them. The whole of what
-//! goes out is on the card: the service's mark, "Draft email" and the thread a reply
-//! goes in; From, To, Cc and Subject as rows; the body; then "The message it answers",
+//! goes out is on the card: the subject, recipients and expandable sender and thread;
+//! the body; then "The message it answers",
 //! folded, and Reject, Edit and Send, with Send later under the arrow. Edit makes the
 //! rows and the body editable in place. Once sent it's one line, the subject and where
 //! it went, Sent and its time, and Undo with its seconds left while it can still be
@@ -45,6 +45,7 @@ pub struct Draft {
     pub editing: bool,
     pub rejecting: bool,
     pub answers_open: bool,
+    pub envelope_open: bool,
     pub later_open: bool,
     pub sending: bool,
     pub error: String,
@@ -233,6 +234,7 @@ pub struct DraftUi {
     editing: HashSet<String>,
     rejecting: HashSet<String>,
     open: HashSet<String>,
+    envelopes: HashSet<String>,
     later: HashSet<String>,
     from: HashSet<String>,
     details: HashSet<String>,
@@ -251,6 +253,7 @@ pub enum Toggle {
     Edit,
     Reject,
     Answers,
+    Envelope,
     Later,
     From,
     Details,
@@ -302,6 +305,7 @@ impl Model {
             Toggle::Edit => &mut self.draft_ui.editing,
             Toggle::Reject => &mut self.draft_ui.rejecting,
             Toggle::Answers => &mut self.draft_ui.open,
+            Toggle::Envelope => &mut self.draft_ui.envelopes,
             Toggle::Later => &mut self.draft_ui.later,
             Toggle::From => &mut self.draft_ui.from,
             Toggle::Details => &mut self.draft_ui.details,
@@ -347,6 +351,7 @@ impl Model {
                     d.editing = open && self.draft_ui.editing.contains(&k);
                     d.rejecting = open && self.draft_ui.rejecting.contains(&k);
                     d.answers_open = self.draft_ui.open.contains(&k);
+                    d.envelope_open = self.draft_ui.envelopes.contains(&k);
                     d.later_open = d.state == "draft" && self.draft_ui.later.contains(&k);
                     d.from_open = open && d.picks_account() && self.draft_ui.from.contains(&k);
                     d.details_open = self.draft_ui.details.contains(&k);

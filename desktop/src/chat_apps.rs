@@ -973,18 +973,14 @@ impl Loom {
         let mut rows = Vec::new();
         for (id, name, color) in self.model.chat_place_agents(place) {
             let tint = thread::color(&color, p.dark);
-            let outline = self
-                .model
-                .agent(&id)
-                .and_then(|a| a.outline().map(<[(f32, f32)]>::to_vec));
-            let strand = thread::strand(
-                format!("chat-agent-{}-{id}", place.id),
-                Mood::Idle,
-                tint,
-                outline.as_deref(),
-                22.0,
-                10.0,
-                None,
+            let strand = self.model.agent(&id).map_or_else(
+                || {
+                    Icon::new(Ico::Users)
+                        .small()
+                        .text_color(tint)
+                        .into_any_element()
+                },
+                |a| crate::loops::agent(a, Mood::Idle, tint, (22., 22.), None),
             );
             let tag = div()
                 .h(px(20.0))

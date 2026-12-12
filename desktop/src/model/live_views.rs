@@ -291,16 +291,16 @@ pub fn why_words(why: &str) -> String {
     }
 }
 
-/// The thread mark at the start of a live view's line.
+/// The status at the start of a live view's line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
-    /// Live: it waves, slowly.
+    /// Live.
     Wave,
-    /// Updating: it waves faster.
+    /// Updating.
     Fast,
     /// Its last update failed: a warning in its place.
     Warn,
-    /// Paused or ended: it lies flat.
+    /// Paused or ended.
     Flat,
 }
 

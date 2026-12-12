@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A loom's first agent, made on the phone (LOO-71, design B): one system sheet with its
 /// brain (the loom's agent programs), its name with the die, and its colour, with its
-/// thread there in that colour as it's picked. Make sends `agent.create` and closes it.
+/// Loop in the chosen colour. Make sends `agent.create` and closes it.
 struct NewAgentSheet: View {
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
@@ -25,6 +25,8 @@ struct NewAgentSheet: View {
                 }
                 Section("Name") {
                     HStack {
+                        LoopFace(name: name.trimmingCharacters(in: .whitespacesAndNewlines), color: color, side: 44)
+                            .animation(.easeOut(duration: 0.2), value: color)
                         TextField("Name", text: $name)
                             .font(Fonts.body)
                             .textInputAutocapitalization(.words)
@@ -38,26 +40,7 @@ struct NewAgentSheet: View {
                     }
                 }
                 Section("Colour") {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 6), spacing: 12) {
-                        ForEach(NewAgent.colors, id: \.self) { c in
-                            Button {
-                                color = c
-                            } label: {
-                                Circle()
-                                    .fill(P.thread(c))
-                                    .frame(width: 30, height: 30)
-                                    .padding(3)
-                                    .overlay(Circle().strokeBorder(c == color ? P.ink : .clear, lineWidth: 2))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(c.capitalized)
-                            .accessibilityAddTraits(c == color ? .isSelected : [])
-                        }
-                    }
-                    .padding(.vertical, 6)
-                    ThreadView(mood: .idle, color: P.thread(color), large: true)
-                        .frame(height: 18)
-                        .accessibilityHidden(true)
+                    AgentColours(color: $color)
                 }
             }
             .navigationTitle("New agent")
@@ -81,29 +64,25 @@ struct NewAgentSheet: View {
     }
 }
 
-/// The welcome's threads (LOO-71): loom's thread colours woven across the screen, each
-/// its own slow wave, crossing over and under, as the desktop's first start has them.
-struct WelcomeWeave: View {
+struct AgentColours: View {
+    @Binding var color: String
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { context in
-            Canvas { ctx, size in
-                let t = context.date.timeIntervalSinceReferenceDate
-                let colors = NewAgent.colors.prefix(7)
-                let mid = size.height / 2
-                for (k, name) in colors.enumerated() {
-                    var path = Path()
-                    let steps = max(Int(size.width / 2), 24)
-                    let phase = Double(k) * 0.9
-                    for i in 0...steps {
-                        let u = Double(i) / Double(steps)
-                        let y = mid + sin(u * .pi * 3 + phase + t * 0.6) * size.height * 0.32
-                        let p = CGPoint(x: u * size.width, y: y)
-                        if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
-                    }
-                    ctx.stroke(path, with: .color(P.thread(name)), style: StrokeStyle(lineWidth: Tokens.ThreadStroke.large, lineCap: .round))
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
+            ForEach(NewAgent.colors, id: \.self) { c in
+                Button { color = c } label: {
+                    Circle()
+                        .fill(P.thread(c))
+                        .frame(width: 30, height: 30)
+                        .padding(3)
+                        .overlay(Circle().strokeBorder(c == color ? P.ink : .clear, lineWidth: 2))
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(c.capitalized)
+                .accessibilityAddTraits(c == color ? .isSelected : [])
             }
         }
-        .accessibilityHidden(true)
     }
 }

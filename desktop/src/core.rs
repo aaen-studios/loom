@@ -18,6 +18,8 @@ extern "C" {
     fn loom_core_send(core: *mut u8, json: *const u8, len: usize);
     fn loom_core_stop(core: *mut u8);
     fn loom_mcp() -> i32;
+    #[cfg(target_os = "macos")]
+    fn loom_check_voice_runtime() -> i32;
 }
 
 /// A picture of an agent's browser, as the instance sent it: its head
@@ -146,6 +148,15 @@ impl Core {
 impl Drop for Core {
     fn drop(&mut self) {
         unsafe { loom_core_stop(self.handle) }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn check_voice_runtime() -> i32 {
+    // SAFETY: this packaging check runs before any other use of the core.
+    unsafe {
+        calx_init();
+        loom_check_voice_runtime()
     }
 }
 

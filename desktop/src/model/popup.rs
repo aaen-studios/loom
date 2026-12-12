@@ -5,8 +5,6 @@
 use super::Routine;
 use crate::tokens::{layout, space};
 
-/// How much of the window the popup opens at, up to its largest.
-const SHARE: f32 = 0.9;
 /// The smallest the popup is in a window too small even for its least size.
 const TINY: f32 = 320.0;
 
@@ -31,10 +29,7 @@ pub fn size(window: (f32, f32), kept: Option<(f32, f32)>) -> (f32, f32) {
         room.0.clamp(TINY, layout::POPUP_LEAST_W),
         room.1.clamp(TINY, layout::POPUP_LEAST_H),
     );
-    let wanted = kept.unwrap_or((
-        (window.0 * SHARE).min(layout::POPUP_W),
-        (window.1 * SHARE).min(layout::POPUP_H),
-    ));
+    let wanted = kept.unwrap_or((layout::POPUP_W, layout::POPUP_H));
     (
         wanted.0.min(room.0).max(least.0).round(),
         wanted.1.min(room.1).max(least.1).round(),
@@ -161,15 +156,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn it_opens_at_most_of_the_window_up_to_its_largest() {
-        // A big screen: its largest.
-        assert_eq!(size((1920.0, 1080.0), None), (1280.0, 900.0));
-        // A laptop's: nine tenths of it.
-        assert_eq!(size((1280.0, 800.0), None), (1152.0, 720.0));
+    fn settings_leave_the_chat_visible_on_a_large_display() {
+        assert_eq!(size((1920.0, 1080.0), None), (856.0, 624.0));
+        assert_eq!(size((1280.0, 800.0), None), (856.0, 624.0));
         // A small window: the size it was before it grew, as near the window's edges
         // as it was.
-        assert_eq!(size((900.0, 700.0), None), (836.0, 636.0));
-        assert_eq!(size((1000.0, 760.0), None), (900.0, 684.0));
+        assert_eq!(size((900.0, 700.0), None), (836.0, 624.0));
+        assert_eq!(size((1000.0, 760.0), None), (856.0, 624.0));
         // A tiny one: no smaller than it ever was.
         assert_eq!(size((476.0, 480.0), None), (412.0, 416.0));
     }
@@ -182,7 +175,7 @@ mod tests {
         // A smaller window holds it in, and gives it back when it's big again.
         assert_eq!(size((1280.0, 800.0), kept), (1216.0, 736.0));
         // Never smaller than its least.
-        assert_eq!(size((1920.0, 1080.0), Some((500.0, 300.0))), (900.0, 640.0));
+        assert_eq!(size((1920.0, 1080.0), Some((500.0, 300.0))), (700.0, 480.0));
     }
 
     #[test]
@@ -201,7 +194,7 @@ mod tests {
         // And in past its least, at its least.
         assert_eq!(
             dragged(window, (1280.0, 900.0), (1600.0, 990.0), (1000.0, 400.0)),
-            (900.0, 640.0)
+            (700.0, 480.0)
         );
     }
 

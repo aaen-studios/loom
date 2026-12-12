@@ -37,7 +37,7 @@ struct Yarn: View {
     }
 
     /// FNV-1a of the name's bytes, as `thread::seed_of`.
-    static func seed(_ name: String) -> UInt64 {
+    nonisolated static func seed(_ name: String) -> UInt64 {
         name.utf8.reduce(0xcbf2_9ce4_8422_2325) { h, b in (h ^ UInt64(b)) &* 0x0100_0000_01b3 }
     }
 

@@ -30,6 +30,7 @@ import std.json.{Json, parse}
 import std.process.{Command, exit}
 import std.thread.{sleep}
 import shared.obj.{Obj, at, int_at}
+import shared.weft.gallery
 import shared.weft.tree.{build, build_seen}
 import server.browser
 import tests.kit.{check}
@@ -489,6 +490,8 @@ fn run(tab: mut Tab) ! Error {
     try selects_and_copies(mut tab)
     try wraps_in_a_row(mut tab)
     try rings_fit(mut tab)
+    try reply_surfaces(mut tab)
+    try form_controls(mut tab)
 }
 
 // Sales by region, stacked by channel, that picks; and by day, that brushes.
@@ -887,6 +890,71 @@ fn rings_fit(tab: mut Tab) ! Error {
     try words_box(mut tab, BIG_RING, 380)
     let big = try tab.words(String(RING_JS))
     try see(big == #"{"side":[112,112],"found":[]}"#, "a ring with w-28 h-28 is 112 px, and its words fit: {big}")
+}
+
+// The same tracker is inset in a reply, not as an app. Its responsive classes
+// see the space left for its contents, including after the chat changes width.
+fn reply_surfaces(tab: mut Tab) ! Error {
+    let tracker = build(String(#"<view><col><toggle>Done</toggle><text class="hidden sm:block">Wide</text></col></view>"#), Json.Null, Json.Null)
+    try check(tracker.problems.len() == 0, "the tracker builds")
+    let js = ##"
+    async (view) => {
+        const root = document.createElement("div");
+        document.body.appendChild(root);
+        const surface = () => getComputedStyle(root.firstElementChild).paddingLeft;
+        root.style.width = "440px";
+        weft.render(view, root, {reply:true});
+        if (surface() !== "20px" || root.innerText.includes("Wide")) return false;
+        root.style.width = "500px";
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        if (!root.innerText.includes("Wide")) return false;
+        weft.render(view, root, {});
+        if (surface() !== "0px") return false;
+        view.tree.c[0].s.bg = "@raised";
+        weft.render(view, root, {reply:true});
+        if (surface() !== "0px") return false;
+        weft.render({tree:{t:"chart",id:"plot",series:[]}}, root, {reply:true});
+        return surface() === "0px";
+    }
+    "##
+    let ok_in_reply = try tab.eval("({js})({tracker.view})")
+    try see(ok_in_reply == Json.Bool(true), String("only bare interactive replies are inset, and breakpoints use their inner width"))
+}
+
+fn form_controls(tab: mut Tab) ! Error {
+    let booking = build(String(gallery.source(String("form-card"))!), Json.Null, Json.Null)
+    try check(booking.problems.len() == 0, "the booking form builds")
+    let js = ##"
+    (view) => {
+        const root = document.createElement("div");
+        document.body.appendChild(root);
+        const field = name => root.querySelector(`[name="${name}"]`);
+        const press = rootQuery => root.querySelector(rootQuery);
+        let reply;
+        for (const width of [248, 318, 680]) {
+            root.style.width = width + "px";
+            weft.render(view, root, {reply:true, onPress: (p, v) => { if (p.submit) reply = v; }});
+            if (root.scrollWidth > width + 1 || field("Anything else").offsetWidth) return false;
+            if (width >= 318 && field("Date").getBoundingClientRect().top !== field("Time").getBoundingClientRect().top) return false;
+        }
+        const note = press("button[aria-expanded]");
+        note.click();
+        if (!field("Anything else").offsetWidth) return false;
+        field("Anything else").value = "Birthday";
+        field("Anything else").dispatchEvent(new Event("input"));
+        note.click();
+        field("People").value = "3";
+        field("People").dispatchEvent(new Event("change"));
+        press("[role=switch]").click();
+        const submit = press("[role=button][data-weft-control]");
+        submit.focus();
+        submit.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter"}));
+        root.remove();
+        return reply === "Date: 2026-12-12\nTime: 19:00\nPeople: 3\nName: Ingrid\nWindow seat: no\nAnything else: Birthday";
+    }
+    "##
+    let sent = try tab.eval("({js})({booking.view})")
+    try see(sent == Json.Bool(true), String("a grouped form fits a narrow chat and sends even folded edits in field order"))
 }
 
 // Draws `source` in the page's drawing box, as the same view each time.

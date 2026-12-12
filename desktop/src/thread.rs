@@ -760,14 +760,6 @@ pub fn seed_of(name: &str) -> u64 {
     })
 }
 
-/// The next of a little sequence of numbers from 0 to 1, from `state`.
-fn next(state: &mut u64) -> f32 {
-    *state ^= *state << 13;
-    *state ^= *state >> 7;
-    *state ^= *state << 17;
-    (*state >> 40) as f32 / (1u64 << 24) as f32
-}
-
 /// A server's mark, `size` square: a soft ball of yarn, pale `tint` on `base` with a few
 /// strands of `tint` wound round it, each tilted its own way by `seed`. Connected, it
 /// rests; connecting, its strands turn; when it can't be reached, it's `grey`; signed out,
@@ -782,9 +774,9 @@ pub fn yarn(
 ) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |bounds, _, window, _| {
-            let t = now();
-            if state == Spool::Turning {
+        move |bounds, _, window, app| {
+            let turning = state == Spool::Turning && !app.reduce_motion();
+            if turning {
                 crate::perf::count("want:yarn");
                 window.request_animation_frame();
             }
@@ -797,7 +789,7 @@ pub fn yarn(
                 Spool::Loose | Spool::Empty => grey,
                 _ => tint,
             };
-            let line = (s * 0.06).max(1.2);
+            let line = (s * 2.35 / 32.).max(1.2);
             let paint = |pb: PathBuilder, c: Hsla, window: &mut Window| {
                 if let Ok(path) = pb.build() {
                     window.paint_path(path, c);
@@ -818,42 +810,38 @@ pub fn yarn(
                 paint(dashes, mix(color, base, 0.3), window);
                 return;
             }
-            let mut ball = PathBuilder::fill();
-            for i in 0..=48 {
-                let a = TAU * i as f32 / 48.0;
-                let p = at(cx + r * 1.04 * a.cos(), cy + r * 1.04 * a.sin());
-                if i == 0 {
-                    ball.move_to(p)
-                } else {
-                    ball.line_to(p)
-                }
-            }
-            ball.close();
-            paint(ball, mix(color, base, 0.78), window);
-            // Its strands: each the front half of a turn round the ball, tilted and
-            // squashed its own way, turning while it connects.
-            let roll = if state == Spool::Turning {
-                t * 1.6
-            } else {
-                0.0
+            let roll = if turning { now() * 1.6 } else { 0. };
+            let (sn, c) = ((seed % 180) as f32 * TAU / 360. + roll).sin_cos();
+            let local = |x: f32, y: f32| at(x0 + x * s / 32., y0 + y * s / 32.);
+            let q = |x: f32, y: f32| {
+                let (x, y) = (x - 14., y - 14.);
+                local(14. + x * c - y * sn, 14. + x * sn + y * c)
             };
-            let mut rng = seed | 1;
-            let mut strands = PathBuilder::stroke(px(line));
-            for _ in 0..4 {
-                let tilt = next(&mut rng) * TAU + roll;
-                let squash = 0.2 + next(&mut rng) * 0.6;
-                let (c, sn) = (tilt.cos(), tilt.sin());
-                for i in 0..=24 {
-                    let u = PI * i as f32 / 24.0;
-                    let (lx, ly) = (r * 0.92 * u.cos(), r * 0.92 * squash * u.sin());
-                    let p = at(cx + lx * c - ly * sn, cy + lx * sn + ly * c);
-                    if i == 0 {
-                        strands.move_to(p)
-                    } else {
-                        strands.line_to(p)
-                    }
-                }
+            let outline = |path: &mut PathBuilder| {
+                path.move_to(q(4., 10.));
+                path.cubic_bezier_to(q(25., 15.), q(9., -2.), q(26., 2.));
+                path.cubic_bezier_to(q(3., 16.), q(24., 28.), q(5., 29.));
+                path.curve_to(q(4., 10.), q(2.5, 13.));
+                path.close();
+            };
+            let mut ball = PathBuilder::fill();
+            outline(&mut ball);
+            paint(ball, mix(color, base, 0.89), window);
+            let mut strands = crate::loops::pen(line);
+            outline(&mut strands);
+            for (x, y, u, v, a, b) in [
+                (4., 17., 12., 8., 21., 6.),
+                (7., 22., 14., 13., 25., 11.),
+                (12., 24., 17., 18., 24., 17.),
+                (6., 8., 10., 8., 13., 10.),
+                (16., 15., 20., 17., 21., 22.),
+            ] {
+                strands.move_to(q(x, y));
+                strands.curve_to(q(a, b), q(u, v));
             }
+            strands.move_to(local(12., 25.));
+            strands.cubic_bezier_to(local(24., 25.), local(20., 25.), local(18., 19.));
+            strands.curve_to(local(30., 26.), local(27., 29.));
             paint(strands, color, window);
         },
     )
@@ -861,110 +849,39 @@ pub fn yarn(
     .flex_none()
 }
 
-/// Several threads woven across the full width, `h` high: each its own wave, so they
-/// cross over and under one another. `gather` (0 to 1) pulls them all on to the first
-/// one's line, which calms as they come, until there is only that one. `reveal` (0 to 1)
-/// is how far across they've come in from the left, each a little behind the one before.
-pub fn weave(colors: Vec<Hsla>, gather: f32, reveal: f32, h: f32) -> impl IntoElement {
-    weave_layer(colors, gather, reveal, h, None, true)
-}
-
-/// `weave`, held still: for a group chat's mark among rows whose threads move only
-/// while their agents work. Nothing asks for frames for it, so a weave in time would
-/// move only when something else drew it again, and jump when it did.
+/// A group chat's mark combines its members' colours.
 pub fn weave_still(colors: Vec<Hsla>, h: f32) -> impl IntoElement {
-    weave_layer(colors, 0.0, 1.0, h, None, false)
-}
-
-/// The part of `weave` that passes over a word laid across its middle, `half` either side
-/// of the centre: each thread goes over a stretch and under the next, neighbours taking
-/// turns. Drawn over the word, with `weave` behind it, the threads weave through it.
-pub fn weave_over(
-    colors: Vec<Hsla>,
-    gather: f32,
-    reveal: f32,
-    h: f32,
-    half: f32,
-) -> impl IntoElement {
-    weave_layer(colors, gather, reveal, h, Some(half), true)
-}
-
-/// Whether thread `k` is over the word at `u`, 0 to 1 across it: four stretches, one a
-/// letter of "loom", with neighbouring threads over in turn.
-pub fn over_word(k: usize, u: f32) -> bool {
-    if !(0.0..1.0).contains(&u) {
-        return false;
-    }
-    ((u * 4.0).floor() as usize + k).is_multiple_of(2)
-}
-
-fn weave_layer(
-    colors: Vec<Hsla>,
-    gather: f32,
-    reveal: f32,
-    h: f32,
-    over: Option<f32>,
-    moving: bool,
-) -> impl IntoElement {
-    let g = gather.clamp(0.0, 1.0);
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let t = if moving { now() } else { 0.0 };
             let x0 = bounds.origin.x.as_f32();
             let width = bounds.size.width.as_f32();
             let mid = bounds.origin.y.as_f32() + bounds.size.height.as_f32() / 2.0;
             let half = bounds.size.height.as_f32() / 2.0 - thread_stroke::LARGE;
             let n = colors.len().max(1) as f32;
             let steps = (width / 3.0).max(16.0) as usize;
-            // Where thread `k` is at `u`, loose, before any gathering.
             let loose = |k: f32, u: f32| {
                 let lane = (k - (n - 1.0) / 2.0) / n * 0.9;
                 let amp = 0.55 + 0.25 * (k * 1.7).sin();
                 let wave = 0.9 + 0.35 * (k * 0.9).cos();
-                let speed = 0.10 + 0.04 * (k * 2.3).sin().abs();
                 // Calmer at the edges, so the threads come in from nowhere.
                 let edge = (PI * u).sin().max(0.0).powf(0.6);
-                lane + amp * edge * (TAU * (u * wave - t * speed) + k * 1.37).sin()
+                lane + amp * edge * (TAU * u * wave + k * 1.37).sin()
             };
             // Drawn back to front, so the first colour is the one on top.
             for (i, tint) in colors.iter().enumerate().rev() {
                 let k = i as f32;
-                // Each comes in a little after the one before.
-                let shown = ease((reveal * 1.5 - k / n * 0.5).clamp(0.0, 1.0));
-                if shown <= 0.0 {
-                    continue;
-                }
-                let last = ((steps as f32) * shown) as usize;
                 let mut pb = PathBuilder::stroke(px(thread_stroke::LARGE));
-                let mut pen = false;
-                let mut drawn = false;
-                for s in 0..=last.max(1) {
+                for s in 0..=steps {
                     let u = s as f32 / steps as f32;
-                    let first = loose(0.0, u) - (0.0 - (n - 1.0) / 2.0) / n * 0.9;
-                    let own = loose(k, u);
-                    let y = (own + (first - own) * g) * (1.0 - g * 0.85);
+                    let y = loose(k, u);
                     // Eased in at the edges of its band, never cut flat.
                     let p = point(px(x0 + u * width), px(mid - y.tanh() * half));
-                    // Over a word, only the stretches this thread is on top for.
-                    let on = over.is_none_or(|w| {
-                        let x = u * width - width / 2.0;
-                        over_word(i, (x + w) / (2.0 * w))
-                    });
-                    if !on {
-                        pen = false;
-                        continue;
-                    }
-                    if pen {
+                    if s > 0 {
                         pb.line_to(p)
                     } else {
                         pb.move_to(p)
                     }
-                    pen = true;
-                    drawn = true;
-                }
-                if !drawn {
-                    continue;
                 }
                 if let Ok(path) = pb.build() {
                     window.paint_path(path, *tint);
@@ -1047,23 +964,6 @@ mod tests {
                         );
                     }
                 }
-            }
-        }
-    }
-
-    #[test]
-    fn threads_take_turns_over_the_word() {
-        use super::over_word;
-        // Off the word, nothing is over it.
-        assert!(!over_word(0, -0.1) && !over_word(1, 1.0));
-        // Each thread is over every other stretch, and its neighbour over the rest.
-        for k in 0..7 {
-            let stretches: Vec<bool> = (0..4)
-                .map(|s| over_word(k, s as f32 * 0.25 + 0.1))
-                .collect();
-            assert_eq!(stretches.iter().filter(|o| **o).count(), 2);
-            for (s, over) in stretches.iter().enumerate() {
-                assert_ne!(*over, over_word(k + 1, s as f32 * 0.25 + 0.1));
             }
         }
     }

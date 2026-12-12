@@ -6,6 +6,7 @@ import UserNotifications
 struct LoomApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var looms = Looms()
+    @AppStorage(Prefs.appearance) private var appearance = AppIcon.current
     @Environment(\.scenePhase) private var phase
     @State private var wasAway = false
 
@@ -58,6 +59,7 @@ struct LoomApp: App {
                         AddLoomSheet().environment(adding).environment(looms)
                     }
                 }
+                .preferredColorScheme(appearance == .automatic ? nil : appearance == .dark ? .dark : .light)
         }
         .onChange(of: phase) { _, phase in
             switch phase {

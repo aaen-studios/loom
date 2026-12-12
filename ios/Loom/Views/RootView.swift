@@ -78,8 +78,7 @@ struct RootView: View {
 private struct Starting: View {
     var body: some View {
         VStack(spacing: Tokens.Space.l) {
-            ThreadView(mood: .thinking, color: P.thread("periwinkle"), large: true)
-                .frame(width: 96, height: 16)
+            LoopFace(name: "Bun", color: "periwinkle", side: 76, mood: .thinking)
             Text("loom").font(Fonts.heading).foregroundStyle(P.ink)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -150,6 +150,7 @@ const COMMANDS: [Command; 119] = [
 
 // Whether an agent may run `name`, and how.
 pub fn access(name: String) -> Access {
+    if name == "acp.picker" or name == "acp.models" { return Access.Never(String("The model picker previews a session in the app.")) }
     if name == "account.delete" or name == "password.reset" or name == "password.set" or name == "link.answer" { return Access.Never(String("That's your person's own to do, in the app.")) }
     if name == "secret.put" or name == "secret.import" { return Access.Never(String("A secret's value is never an agent's: ask your person for one with ask_secret, or browser_ask_secret on a page.")) }
     if name == "secret.sites" or name == "secret.use_off" or name == "secret.give" or name == "secret.take" { return Access.Never(String("Where a secret may be used is your person's to say: its first use by you anywhere new asks them.")) }

@@ -98,6 +98,7 @@ pub(super) fn route_line(p: Palette, m: &Message, this: WeakEntity<Loom>) -> Opt
 impl Loom {
     /// Shows a group chat in the chat's place.
     pub(super) fn open_room(&mut self, id: String, cx: &mut Context<Self>) {
+        self.bar.opened_narrow = false;
         self.screen = Screen::Chat;
         self.popup = None;
         self.jumping = None;
@@ -417,13 +418,11 @@ impl Loom {
                     .text_size(px(size::SMALL))
                     .text_color(p.ink)
                     .soft_hover(transparent_black(), p.hover, None)
-                    .child(thread::strand(
-                        format!("resend-{}", a.id),
+                    .child(crate::loops::agent(
+                        &a,
                         Mood::Idle,
                         thread::color(&a.color, p.dark),
-                        a.outline(),
-                        20.0,
-                        8.0,
+                        (20., 20.),
                         None,
                     ))
                     .child(div().flex_1().child(a.name.clone()))
@@ -613,13 +612,11 @@ impl Loom {
                     Some((p.ink_2, p.ink)),
                 )
             })
-            .child(thread::strand(
-                format!("room-chip-{}", a.id),
+            .child(crate::loops::agent(
+                a,
                 Mood::Idle,
                 thread::color(&a.color, p.dark),
-                a.outline(),
-                18.0,
-                8.0,
+                (18., 18.),
                 None,
             ))
             .child(a.name.clone())

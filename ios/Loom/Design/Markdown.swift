@@ -295,7 +295,7 @@ struct MarkdownView: View {
                 }
                 let ink = P.mention(agent.color)
                 if first {
-                    out = Text("\(out)\(Text(Image(uiImage: MentionGlyph.thread(agent.outline)).renderingMode(.template)).foregroundStyle(ink).baselineOffset(-1))\u{00A0}")
+                    out = Text("\(out)\(Text(Image(uiImage: MentionGlyph.agent(agent)).renderingMode(.template)).foregroundStyle(ink).baselineOffset(-1))\u{00A0}")
                 }
                 // A link to its chat (LOO-301), in its colour with nothing under it.
                 var linked = AttributedString(name)
@@ -632,6 +632,22 @@ struct CodeBlock: View {
 
 /// The small pictures of mentions (docs/chat.md, "Mentions").
 enum MentionGlyph {
+    static func agent(_ agent: Agent) -> UIImage {
+        if let outline = agent.outline { return thread(outline) }
+        let name = LoopFace.character(agent.face)
+        let key = name as NSString
+        if let image = kept.object(forKey: key) { return image }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { _ in
+            let path = UIBezierPath(cgPath: LoopFace.path(name, side: 16).cgPath)
+            path.lineWidth = 1.4
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            path.stroke()
+        }.withRenderingMode(.alwaysTemplate)
+        kept.setObject(image, forKey: key)
+        return image
+    }
+
     /// An agent's thread in its shape, 14 by 14 points, still, as a template image to be
     /// drawn in the agent's colour, as the desktop's `mention_thread`: fitted into the box
     /// by its widest side, so a round shape stands a little taller than the capitals, or

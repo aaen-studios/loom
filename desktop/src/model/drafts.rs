@@ -12,6 +12,7 @@ use super::{flow_is_chain, FlowStep, McpServer, Proposal, Routine, Schedule, Ski
 /// A list page with a form for each of its items.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Page {
+    Agents,
     Brains,
     Skills,
     Proposals,
@@ -25,10 +26,20 @@ pub type Key = (Page, Option<String>);
 /// What a page's form holds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Form {
+    Profile(ProfileDraft),
     /// Its fields' text, in the order the page puts them.
     Fields(Vec<String>),
     /// A routine's form.
     Routine(Box<RoutineDraft>),
+}
+
+/// Keep only the fields the person edited. The agent can change its own
+/// instructions while the person is away editing a different profile.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProfileDraft {
+    pub name: Option<String>,
+    pub role: Option<String>,
+    pub instructions: Option<String>,
 }
 
 /// An MCP server's form as it opens: its name, its command or address, its settings,
@@ -340,6 +351,17 @@ impl Drafts {
     pub fn has(&self, page: Page, key: Option<&str>) -> bool {
         self.kept.contains_key(&(page, key.map(String::from)))
     }
+
+    pub(super) fn profile(&self, agent: &str) -> Option<&ProfileDraft> {
+        let key = self.open_key()?;
+        if key.0 != Page::Agents || key.1.as_deref() != Some(agent) {
+            return None;
+        }
+        match self.kept.get(key)? {
+            Form::Profile(draft) => Some(draft),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -363,7 +385,7 @@ mod tests {
     fn fields(form: &Form) -> Vec<String> {
         match form {
             Form::Fields(f) => f.clone(),
-            Form::Routine(_) => Vec::new(),
+            Form::Routine(_) | Form::Profile(_) => Vec::new(),
         }
     }
 

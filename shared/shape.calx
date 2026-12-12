@@ -1,7 +1,7 @@
 module shared.shape
 
-// The shapes an agent's thread takes in the sidebar (docs/agents.md, "Agents"): one of
-// the eight that come with loom, or one the person drew. Each is one strand,
+// The eight single-strand shapes and the ones a person draws (docs/agents.md).
+// Unlike the Loop characters, each is one strand,
 // as POINTS points spaced evenly along it, fitted to a box from -1 to 1 by its
 // longer side. scripts/tokens.calx writes the eight into the design tokens, and
 // the instance keeps a drawn one on its agent.
@@ -13,16 +13,30 @@ pub const POINTS: usize = 96
 // The eight that come with loom, in the order the app offers them.
 pub const NAMES: [str; 8] = ["loop", "coil", "bow", "heart", "star", "knot", "snail", "yarn"]
 
+// Characters have separate contours and eyes. They are not single-stroke drawings.
+pub const LOOPS: [str; 15] = ["Biscuit", "Pip", "Juniper", "Moss", "Otto", "Casper", "Sprout", "Bun", "Finn", "Dot", "Scout", "Clover", "Rook", "Peach", "Tango"]
+
 // What a drawing may have: enough points to be a stroke, and no more than a
 // long one gives.
 const DRAWN_FEWEST: usize = 8
 const DRAWN_MOST: usize = 4000
 
 pub fn known(name: String) -> bool {
+    for n in LOOPS {
+        if name == n { return true }
+    }
     for n in NAMES {
         if name == n { return true }
     }
     return false
+}
+
+@test
+fn characters_are_valid_without_being_drawings() {
+    for n in LOOPS {
+        assert(known(String(n)))
+        assert(preset(String(n)) == none)
+    }
 }
 
 // `f` from `t0` to `t1`, in `n` steps.

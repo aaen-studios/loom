@@ -6,7 +6,7 @@ Loom doesn't run models itself. Each agent runs on an agent program that speaks 
 
 In the app, open **Brains** in Settings. It lists what's installed and the [ACP Registry](https://agentclientprotocol.com/get-started/registry)'s agents. **Install** downloads a build for the instance's machine and checks it against the registry, or runs the agent with `npx` or `uvx` when it has no build. Installing one again updates it. Only the owner installs programs.
 
-When a brain installed from the registry has a newer version, the server's owners and admins see it: **Brains** in Settings has a count beside it, the brain says its version and the new one with **Update**, and the page has **Update all**. It shows in the update icon beside the gear too, with the servers. An update keeps the brain's settings, and waits while one of its agents is answering. A brain added by hand, or changed by hand since it was installed, stays at the version it has.
+When a brain installed from the registry has a newer version, the server's owners and admins see it: **Brains** in Settings has a count beside it, the brain says its version and the new one with **Update**, and the page has **Update all**. It shows under **Updates** beside Settings too, with the servers. An update keeps the brain's settings, and waits while one of its agents is answering. A brain added by hand, or changed by hand since it was installed, stays at the version it has.
 
 On a server you can also add a program by hand:
 
@@ -32,15 +32,18 @@ Loom keeps them sealed with the instance's `secret.key`, never shows their value
 
 ## Making an agent
 
-Choose **+ New** at the end of the sidebar's list, then **New agent**. An agent has a name, the program it runs on, its instructions, its permission mode (how often it asks first), and the MCP servers and skills it gets. Agents can change their own instructions, and every change is a revision you can go back to.
+Choose the **+** above the sidebar's list or below the rail's agents, then **New agent**. **Pick a brain** lists installed programs and their sign-in status. Pick one, sign in or choose an account if needed, then name the agent. The owner can also install another program from **More brains**.
 
-**Edit agent**, in the agent's menu, opens its settings beside the chat. At the top are its colour, under its thread, its name, its instructions, and **What it's for**, one line that group chats read to pick it ([In the chat](chat.md#group-chats)), filled from its instructions to start with. **Save** keeps the name, instructions and what it's for; everything else changes as you pick it. Under them, in groups:
+An agent has instructions, a permission mode (how often it asks first), and the MCP servers and skills it gets. Agents can change their own instructions, and you can go back to an earlier version.
 
-- **Brain**: its model and effort, permission mode, what a message while it answers does, and its backup program.
-- **Knows**: its memories, skills, tables and files, each counted, the secrets it may use without asking ([Secrets](secrets.md#giving-an-agent-a-secret)), its MCP servers, and Code Mode ([In the chat](chat.md#how-an-agent-uses-its-tools)).
-- **Does**: its activity, its routines with what they cost a day together, a line under them for each that spends a lot for nothing ("Inbox watch  5.4M tokens a day, mostly quiet"), which opens it, and the tokens it used today and this month. **Following**, under them, has the Acta boards, cards and T3 threads it follows ([In the chat](chat.md#following-acta-and-t3)).
-- **Runs**: whether it's isolated, and its network ([Permissions](permissions.md#isolated-agents)), then the versions of its instructions, to go back to one.
-- **This chat**: the program the chat runs on ([Moving a chat to another program](chat.md#moving-a-chat-to-another-program)), and **Start fresh**.
+Click the agent's name above the chat, then **Edit agent**. Choose a colour and a shape. **Automatic** picks a Loop from the name. Pick one of the 15 characters to keep it through a rename, choose a strand or draw one. Switching shapes keeps your drawing. If your agent now has an automatic face, click its saved drawing to use it again. If an older server cannot save a character, **Profile** shows which face is saved on this computer only.
+
+- **Profile**: name, instructions, versions and **Role**, the line group chats use to pick an agent. Close the editor and your changes stay in a draft until you quit Loom, even if you edit another agent. **Save** applies your edits. **Cancel** drops them. The other tabs apply changes as you make them.
+- **Brain**: model, effort, backup program, what happens when you write while it answers, worker limits, suggestions and **This chat**, including **Start fresh**.
+- **Permissions**: when to ask before acting, Code Mode, seclusion, isolation, computer and network. Open **Manage computer** to reset or remove it.
+- **Memories**, **Skills** and **Files**: what the agent knows, including tables and folders under Files.
+- **Connections**: secrets and MCP servers. Find this and the remaining tabs under **More** or, in a narrow window, the current tab's menu.
+- **Routines** and **Activity**: scheduled work, usage and what the agent follows.
 
 ## Agent defaults
 
@@ -56,7 +59,7 @@ The **Defaults** page, under Agents in Settings, sets what every agent of yours 
 - **Computer**: the system new agents' computers are made on, and **Screen**, the size of every agent's computer screen and browser page: 1280 × 720, 1600 × 900, or 1920 × 1080 to begin with. A new size remakes each computer the next time it's used, with its files kept.
 - **Instructions**: what every agent follows, told to each beside About you, under their own heading. Choose **Save** to keep them.
 
-The defaults are live: change one and every agent that follows it changes too. On an agent's edit page, each choice that follows the default says **Default:** and what that is. Pick it again to set the agent back to following.
+The defaults are live: change one and every agent that follows it changes too. To follow a default again, pick the option marked **default** or click **Use default**. For the daily token limit, clear the field and click **Set**.
 
 Agents made before the defaults keep the permission mode they were made with until you set them to follow. They're kept on the instance, so all your devices have them. An agent can read them, but changing them asks you first.
 
@@ -64,7 +67,7 @@ Agents made before the defaults keep the permission mode they were made with unt
 
 Set up MCP servers once, in **Spools**, and pick which each agent gets on its edit page. A setting can name one of your secrets, such as `ACTA_KEY=secret:ACTA_KEY`, which loom fills in only for the agent's process. Secrets are yours alone, sealed like program settings, and kept on the **Secrets** page ([Secrets](secrets.md)).
 
-**Spools**, in Settings, has Acta and T3 Code first, then MCP servers by category, and its search finds the MCP Registry's servers too, marked Community. Each shows what it can do, its tools marked as reading or changing something, where it runs and how it signs in. **Connect** signs in or asks for its key, then asks which agents get it. **Installed** lists your servers and how each stands, with **Try it** or **Reconnect**, **Disconnect** and **Remove**, and the form that changes how one is reached: its name, its command or address, and its settings, one `NAME=value` a line. **Add by hand…** adds one Spools doesn't have, by its command or its address. **Spools…** in the + menu and **Add from Spools** on an agent's edit page open it too.
+**Spools**, in Settings, has Acta and T3 Code first, then MCP servers by category, and its search finds the MCP Registry's servers too, marked Community. Each shows what it can do, its tools marked as reading or changing something, where it runs and how it signs in. **Connect** signs in or asks for its key, then asks which agents get it. **Installed** lists your servers and how each stands, with **Try it** or **Reconnect**, **Disconnect** and **Remove**, and the form that changes how one is reached: its name, its command or address, and its settings, one `NAME=value` a line. **Add by hand…** adds one Spools doesn't have, by its command or its address. **Spools…** in the paperclip menu and **Add from Spools** on an agent's edit page open it too.
 
 You never type T3 Code's address. Loom finds T3 by itself, on the computer loom runs on and the others on your Tailscale network, and T3's pane in Spools lists what it found, each with **Connect**. Ask an agent to use T3 and its card shows the T3 it picked, with **Sign in**; the chip under T3's name picks another, or **Enter address manually…**. One T3 reaches all your computers that T3 has linked, and the card lists them once it's connected.
 
