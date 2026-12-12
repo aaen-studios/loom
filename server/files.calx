@@ -205,6 +205,132 @@ pub fn sniff(head: List<u8>) -> String? {
     return none
 }
 
+// --- Videos in the chat (docs/chat.md, "Videos") ---
+
+/// The brands of an MP4 whose `ftyp` says it's a video, as a camera, a phone, a
+/// screen recorder or ffmpeg writes it. HEIC, AVIF and M4A share the box and aren't.
+const VIDEO_BRANDS: [str; 20] = ["isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "dash", "mmp4", "MSNV", "M4V ", "M4VH", "M4VP", "3gp4", "3gp5", "3gp6", "3g2a", "XAVC"]
+
+/// The type of a video from how its bytes start, or none: an MP4 (`video/mp4`) or a
+/// MOV (`video/quicktime`) by its `ftyp` box, or an old MOV's first `moov` or `wide`,
+/// and a WebM (`video/webm`) by the DocType in its EBML header. Kept apart from
+/// `sniff`, which says what's a picture.
+pub fn sniff_video(head: List<u8>) -> String? {
+    let n = head.len()
+    if n >= 12 and is_box(head, 4, "ftyp") {
+        if is_box(head, 8, "qt  ") { return some(String("video/quicktime")) }
+        for brand in VIDEO_BRANDS {
+            if is_box(head, 8, brand) { return some(String("video/mp4")) }
+        }
+        return none
+    }
+    if n >= 8 and (is_box(head, 4, "moov") or is_box(head, 4, "wide")) { return some(String("video/quicktime")) }
+    if n >= 8 and head[0] == 0x1a and head[1] == 0x45 and head[2] == 0xdf and head[3] == 0xa3 {
+        let end = if n < 64 { n } else { 64 }
+        var i: usize = 4
+        while i + 4 <= end {
+            if is_box(head, i, "webm") { return some(String("video/webm")) }
+            i += 1
+        }
+    }
+    return none
+}
+
+/// Whether the apps play a video of type `mime` in the chat, with loom's player: an
+/// MP4, a MOV or an M4V, which every app's system decodes, as a view's `<video>`
+/// plays (server/views.calx, `media_kind`). A WebM is kept as one, but shows as a
+/// file, since the iPhone's and a Mac's decoders don't read it.
+pub fn chat_video(mime: String) -> bool {
+    return mime == "video/mp4" or mime == "video/quicktime" or mime == "video/x-m4v"
+}
+
+/// The type a file is kept as, from the type it came with: a video's as its bytes say,
+/// whatever it was said to be; and a file said to be an MP4, a MOV, an M4V or a WebM
+/// whose bytes aren't one, as only bytes, so a player is never handed what isn't a
+/// video and `GET /files` never says it is.
+pub fn kept_type(mime: String, data: List<u8>) -> String {
+    let n = data.len()
+    if let v = sniff_video(data[..if n < 64 { n } else { 64 }]) {
+        // An M4V is an MP4 Apple names its own way; it keeps the type it came with.
+        if v == "video/mp4" and mime == "video/x-m4v" { return mime.copy() }
+        return v
+    }
+    if chat_video(mime.copy()) or mime == "video/webm" { return String("application/octet-stream") }
+    return mime.copy()
+}
+
+/// A file's width and height as it shows, which the apps lay it out by before it's
+/// fetched: a picture's from its header (`picture_size`), and a video's the apps play
+/// from its track's header (`video_size`). None for anything else.
+pub fn shown_size(mime: String, data: List<u8>) -> (u32, u32)? {
+    if agent_image(mime.copy()) { return picture_size(data) }
+    if chat_video(mime) { return video_size(data) }
+    return none
+}
+
+/// An MP4's or a MOV's picture, as it shows: the width and height its first video
+/// track's header (`tkhd`, in `moov`, in `trak`) gives, swapped where the track's
+/// matrix turns it a quarter, as a phone keeps a video it took upright. None when its
+/// boxes can't be walked or it has no picture.
+pub fn video_size(data: List<u8>) -> (u32, u32)? {
+    return boxes_size(data, 0, data.len(), 0)
+}
+
+// Whether the four bytes at `at` are `name`.
+fn is_box(d: List<u8>, at: usize, name: str) -> bool {
+    let b = name.to_bytes()
+    if at + b.len() > d.len() { return false }
+    for k in 0..b.len() {
+        if d[at + k] != b[k] { return false }
+    }
+    return true
+}
+
+fn be32(d: List<u8>, at: usize) -> u32 {
+    return (u32(d[at]) << 24) | (u32(d[at + 1]) << 16) | (u32(d[at + 2]) << 8) | u32(d[at + 3])
+}
+
+// The boxes between `from` and `to`, each its size and its name: `moov` and `trak` are
+// gone into, and the first `tkhd` with a picture gives its size.
+fn boxes_size(d: List<u8>, from: usize, to: usize, depth: usize) -> (u32, u32)? {
+    if depth > 3 { return none }
+    var i = from
+    while i + 8 <= to {
+        var size = u64(be32(d, i))
+        var head: usize = 8
+        if size == 1 {
+            if i + 16 > to { return none }
+            size = (u64(be32(d, i + 8)) << 32) | u64(be32(d, i + 12))
+            head = 16
+        } else if size == 0 {
+            size = u64(to - i)
+        }
+        if size < u64(head) or size > u64(to - i) { return none }
+        let end = i + usize.wrap(size)
+        if is_box(d, i + 4, "moov") or is_box(d, i + 4, "trak") {
+            if let found = boxes_size(d, i + head, end, depth + 1) { return some(found) }
+        } else if is_box(d, i + 4, "tkhd") {
+            if let found = tkhd_size(d, i + head, end) { return some(found) }
+        }
+        i = end
+    }
+    return none
+}
+
+// A track header's picture: after its version and flags, its times, id and length (32
+// bytes in version 1, else 20), 16 more, then its matrix of nine and its width and
+// height, each 16.16. An audio track's are 0, and it has none.
+fn tkhd_size(d: List<u8>, at: usize, end: usize) -> (u32, u32)? {
+    if at + 4 > end { return none }
+    let matrix = at + 4 + (if d[at] == 1 { 32 } else { 20 }) + 16
+    if matrix + 44 > end { return none }
+    let (a, b) = (be32(d, matrix), be32(d, matrix + 4))
+    let (w, h) = (be32(d, matrix + 36) >> 16, be32(d, matrix + 40) >> 16)
+    if w == 0 or h == 0 { return none }
+    if a == 0 and b != 0 { return some((h, w)) }
+    return some((w, h))
+}
+
 /// The longest side of an MCP server's icon as loom keeps it, in pixels.
 pub const ICON: usize = 128
 /// The most pixels a side of an icon may have before it's read.
@@ -727,6 +853,94 @@ fn types_are_sniffed() {
     assert(sniff([0xffu8, 0xd8, 0xff, 0xe0]) == some(String("image/jpeg")))
     assert(sniff([0x25u8, 0x50, 0x44, 0x46, 0x2d, 0x31]) == some(String("application/pdf")))
     assert(sniff([1u8, 2, 3]) == none)
+}
+
+fn filled(n: usize, b: u8) -> List<u8> {
+    var out = List<u8>()
+    for _ in 0..n { out.push(b) }
+    return out
+}
+
+// A box: its size, its name, and what's in it.
+fn mp4_box(name: str, body: List<u8>) -> List<u8> {
+    var out = List<u8>()
+    bytes.put_u32_be(mut out, u32.wrap(body.len() + 8))
+    out.extend(name.to_bytes())
+    out.extend(body)
+    return out
+}
+
+// A track header, version 0, whose matrix turns its picture a quarter where `turned`.
+fn mp4_tkhd(w: u32, h: u32, turned: bool) -> List<u8> {
+    var body = List<u8>()
+    for _ in 0..(4 + 20 + 16) { body.push(0u8) }
+    let one = 0x10000u32
+    let minus = 0xffff0000u32
+    let matrix: List<u32> = if turned { [0u32, one, 0, minus, 0, 0, 0, 0, 0x40000000] } else { [one, 0u32, 0, 0, one, 0, 0, 0, 0x40000000] }
+    for m in matrix { bytes.put_u32_be(mut body, m) }
+    bytes.put_u32_be(mut body, w << 16)
+    bytes.put_u32_be(mut body, h << 16)
+    return mp4_box("tkhd", body)
+}
+
+// An MP4 of brand `brand` with a sound's track and then a picture's, `w` × `h`.
+fn mp4(brand: str, w: u32, h: u32, turned: bool) -> List<u8> {
+    var ftyp = brand.to_bytes()
+    ftyp.extend([0u8, 0, 2, 0])
+    ftyp.extend(brand.to_bytes())
+    var moov = mp4_box("mvhd", filled(100, 0u8))
+    moov.extend(mp4_box("trak", mp4_tkhd(0, 0, false)))
+    moov.extend(mp4_box("trak", mp4_tkhd(w, h, turned)))
+    var out = mp4_box("ftyp", ftyp)
+    out.extend(mp4_box("free", List<u8>()))
+    out.extend(mp4_box("mdat", filled(40, 7u8)))
+    out.extend(mp4_box("moov", moov))
+    return out
+}
+
+@test
+fn videos_are_sniffed_by_their_bytes() {
+    assert(sniff_video(mp4("isom", 640, 360, false)[..64]) == some(String("video/mp4")))
+    assert(sniff_video(mp4("qt  ", 640, 360, false)[..64]) == some(String("video/quicktime")))
+    // HEIC and M4A share the box, and aren't videos.
+    assert(sniff_video(mp4("heic", 640, 360, false)[..64]) == none)
+    assert(sniff_video(mp4("M4A ", 640, 360, false)[..64]) == none)
+    // A WebM's EBML header says so in its DocType; a Matroska's isn't one.
+    let webm: List<u8> = [0x1au8, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d]
+    assert(sniff_video(webm) == some(String("video/webm")))
+    let mkv: List<u8> = [0x1au8, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x88, 0x6d, 0x61, 0x74, 0x72, 0x6f, 0x73, 0x6b, 0x61]
+    assert(sniff_video(mkv) == none)
+    assert(sniff_video("not a video at all".to_bytes()) == none)
+    // A picture's sniffing doesn't take videos: a view's picture is never one.
+    assert(sniff(mp4("isom", 640, 360, false)[..12]) == none)
+}
+
+@test
+fn a_video_is_kept_as_its_bytes_say() {
+    let clip = mp4("mp42", 1920, 1080, false)
+    assert(kept_type(String("application/octet-stream"), clip) == "video/mp4")
+    assert(kept_type(String("video/quicktime"), clip) == "video/mp4")
+    assert(kept_type(String("video/x-m4v"), clip) == "video/x-m4v")
+    // Said to be a video, but not one: only bytes, never played or served as one.
+    assert(kept_type(String("video/mp4"), "<html><script>".to_bytes()) == "application/octet-stream")
+    assert(kept_type(String("video/webm"), "nope".to_bytes()) == "application/octet-stream")
+    // Anything else keeps the type it came with.
+    assert(kept_type(String("text/csv"), "a,b".to_bytes()) == "text/csv")
+    assert(chat_video(String("video/mp4")) and chat_video(String("video/quicktime")) and not chat_video(String("video/webm")))
+}
+
+@test
+fn a_videos_size_is_read_from_its_track() {
+    // Its picture's track, after the sound's, whose header has no picture.
+    assert(video_size(mp4("isom", 1920, 1080, false)) == some((1920u32, 1080u32)))
+    assert(shown_size(String("video/mp4"), mp4("isom", 1280, 720, false)) == some((1280u32, 720u32)))
+    // A phone keeps a video it took upright on its side, with a matrix that turns it.
+    assert(video_size(mp4("qt  ", 1920, 1080, true)) == some((1080u32, 1920u32)))
+    // A box that says it's bigger than the file, or a file with none, has no size.
+    let whole = mp4("isom", 640, 360, false)
+    assert(video_size(whole[..whole.len() - 30]) == none)
+    assert(video_size("not a video".to_bytes()) == none)
+    assert(shown_size(String("video/webm"), mp4("isom", 640, 360, false)) == none)
 }
 
 @test

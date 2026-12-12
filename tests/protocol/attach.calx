@@ -6,7 +6,8 @@ module tests.protocol.attach
 // made that turn, by its whole path, a file:// link or in `code`, goes in by itself,
 // once; and a picture a reply names that's there from before comes with a thumbnail,
 // kept as the person's file, without the picture itself. A file:// link the agent sends
-// is kept only for a file in its folder or the shared one.
+// is kept only for a file in its folder or the shared one. A video it attaches is
+// kept as one, with its size; a file only named as one isn't.
 //
 //     calx tests/protocol/attach.calx
 import std.fs
@@ -14,9 +15,9 @@ import std.image.{Color, Image, Kind}
 import std.json.{Json}
 import std.process.{exit}
 import std.thread.{sleep}
-import shared.obj.{Obj, at, str_at}
+import shared.obj.{Obj, at, int_at, str_at}
 import shared.client.{Session, reply_text}
-import tests.kit.{Instance, check, fetch}
+import tests.kit.{Instance, check, fetch, mp4_clip}
 
 // The agent's next reply in `conversation`.
 fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
@@ -41,6 +42,22 @@ fn files_in(m: Json) -> List<String> {
         }
     }
     return out
+}
+
+// The types of the message's file blocks, in order, and each one's "WxH" ("x" with none).
+fn file_kinds(m: Json) -> (List<String>, List<String>) {
+    var kinds = List<String>()
+    var sizes = List<String>()
+    if let Json.Array(blocks) = at(m, "blocks") {
+        for b in blocks {
+            if str_at(b.copy(), "kind") != some(String("file")) { continue }
+            kinds.push(str_at(b.copy(), "mime") ?? String())
+            let w = if let n = int_at(b.copy(), "width") { "{n}" } else { String() }
+            let h = if let n = int_at(b.copy(), "height") { "{n}" } else { String() }
+            sizes.push("{w}x{h}")
+        }
+    }
+    return (kinds, sizes)
 }
 
 // The message's mention of the file at `path`, or null.
@@ -80,6 +97,12 @@ fn run(i: Instance) ! Error {
     let said = reply_text(attached.copy())
     try check(said.starts_with("attach_files: Attached old.png, notes.md to your reply") and said.contains("Not attached: gone.pdf isn't a file in your folder or the shared folder"), "attach_files puts files from the agent's folder in its reply, and says which it couldn't")
     try check(files_in(attached.copy()) == [String("old.png"), String("notes.md")], "as file blocks")
+    // A video it attaches is one, with its size; one that only says it is, bytes.
+    try fs.write("{mine}/demo.mp4", mp4_clip("mp42", 1280, 720, false))
+    try fs.write_text("{mine}/fake.mov", String("not a video"))
+    let videos = try say(mut app, chat.copy(), "m_3v", String(#"/mcp attach_files {"paths":["demo.mp4","fake.mov"]}"#))
+    let (kinds, sizes) = file_kinds(videos)
+    try check(kinds == [String("video/mp4"), String("application/octet-stream")] and sizes == [String("1280x720"), String("x")], "a video the agent attaches is a file block of its type, with its size, and a file named as one that isn't is only bytes")
     let outside = try say(mut app, chat.copy(), "m_4", String(#"/mcp attach_files {"paths":["../../loom.db"]}"#))
     try check(reply_text(outside.copy()).starts_with("attach_files failed: Nothing was attached") and files_in(outside).len() == 0, "and refuses a file outside its folders")
     let once = try say(mut app, chat.copy(), "m_5", "/picture {mine}/new.png 12 12\n/mcp attach_files \{\"paths\":[\"new.png\"]\}\nHere it is: `new.png`.")

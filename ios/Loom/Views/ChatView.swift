@@ -1336,7 +1336,7 @@ struct PersonMessage: View {
                 case .pictures(let run):
                     PictureFan(files: run.compactMap { message.blocks[$0].file })
                 case .block(let i):
-                    if let f = message.blocks[i].file { FileView(file: f) }
+                    if let f = message.blocks[i].file { FileView(file: f, message: message.id) }
                 default:
                     EmptyView()
                 }
@@ -1628,7 +1628,7 @@ struct Reply: View {
                     .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous).stroke(P.line, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous))
             } else {
-                FileView(file: f)
+                FileView(file: f, message: message.id)
             }
         } else {
             MarkdownView(titledLinks(withCardPills(session.model.replyWords(message, b.text), message.cards), message.links), live: message.live && i == message.blocks.count - 1, links: links)
@@ -1722,7 +1722,7 @@ struct Reply: View {
                 }
             }
         case "file":
-            if let f = b.file { FileView(file: f) }
+            if let f = b.file { FileView(file: f, message: message.id) }
         case "card":
             if let c = b.card { CardView(card: c, tint: P.thread(agent?.color ?? ""), agent: agent?.name ?? "") }
         case "view":
@@ -2072,6 +2072,8 @@ struct FileView: View {
     @Environment(Session.self) private var session
     var file: FileRef
     var named: [NamedFile] = []
+    /// The message it's in, which a video's player goes by; "" where it's only named.
+    var message = ""
     @Environment(\.inPin) private var inPin
     /// Its thumbnail, read and decoded off the main thread.
     @State private var thumb: UIImage?
@@ -2084,7 +2086,9 @@ struct FileView: View {
     static let unknownInPin = CGSize(width: 160, height: 110)
 
     var body: some View {
-        if file.isPage, let picture = file.pagePicture(dark: scheme == .dark) {
+        if file.isVideo, !message.isEmpty {
+            VideoInChat(message: message, file: file)
+        } else if file.isPage, let picture = file.pagePicture(dark: scheme == .dark) {
             PagePictureView(file: file, picture: picture)
         } else {
             plain
@@ -2140,6 +2144,32 @@ struct FileView: View {
         .task(id: path) {
             guard let path, Pictures.kept(path) == nil else { return }
             thumb = await Pictures.load(path)
+        }
+    }
+}
+
+/// A video sent in the chat, the person's or an agent's (docs/chat.md, "Videos"): a view
+/// of one `<video>`, drawn by a view's own player with its bar under it, as wide as a
+/// picture of its shape is in 360 × 400 (in a pin, less). It plays once it's tapped,
+/// muted until its volume is, and only while it's on screen, as a view's does.
+struct VideoInChat: View {
+    let message: String
+    let file: FileRef
+    @Environment(Session.self) private var session
+    @Environment(\.inPin) private var inPin
+
+    var body: some View {
+        let id = FileRef.videoViewID(file.file)
+        let key = WeftAudio.key(message, id)
+        let most = inPin ? FileView.mostInPin : FileView.most
+        let wide = file.shownSize.map { Pictures.fit($0, in: most).width } ?? most.width
+        if let view = file.videoView {
+            WeftBlock(view: view, tint: P.ink, files: session.model.files, key: key) { _ in }
+                .frame(width: max(wide, 120))
+                .onAppear { WeftAudio.shared.onScreen(key, true) }
+                .onDisappear { WeftAudio.shared.onScreen(key, false) }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Video, \(file.name)")
         }
     }
 }

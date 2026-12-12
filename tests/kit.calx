@@ -3,6 +3,7 @@ module tests.kit
 // What the protocol tests share: starting an instance with the fake agent,
 // and files over HTTP. Logging in and an app's WebSocket session are
 // shared/client.calx's, as the command line has them.
+import std.bytes
 import std.env
 import std.fs
 import std.http.{Header, get, post}
@@ -383,6 +384,45 @@ pub fn upload(base: String, token: String, name: str, mime: str, body: List<u8>)
     var req = post("http://{base}/files?name={name}", headers, body, 30000, 1048576)
     let r = try req.wait()
     return (r.status, json_of(r.body))
+}
+
+/// GETs `path` with `token`: its header `name`, or empty.
+pub fn fetch_header(base: String, token: String, path: String, name: str) -> String ! Error {
+    var req = get("http://{base}{path}", auth(token), 30000, 104857600)
+    let r = try req.wait()
+    return r.header(String(name)) ?? String()
+}
+
+// An MP4's box: its size, its name, and what's in it.
+fn mp4_box(name: str, body: List<u8>) -> List<u8> {
+    var out = List<u8>()
+    bytes.put_u32_be(mut out, u32.wrap(body.len() + 8))
+    out.extend(name.to_bytes())
+    out.extend(body)
+    return out
+}
+
+/// A small MP4, as a camera writes its boxes, of brand `brand` (`isom`, or `qt  ` for
+/// a MOV): its `ftyp`, its media, and its `moov` with a track whose header says its
+/// picture is `w` × `h`, turned a quarter where `turned`, as a phone keeps a video it
+/// took upright. Nothing in it plays: it's for what the instance reads of it.
+pub fn mp4_clip(brand: str, w: u32, h: u32, turned: bool) -> List<u8> {
+    var tkhd = List<u8>()
+    for _ in 0..40 { tkhd.push(0u8) }
+    let one = 0x10000u32
+    let matrix: List<u32> = if turned { [0u32, one, 0, 0xffff0000u32, 0, 0, 0, 0, 0x40000000] } else { [one, 0u32, 0, 0, one, 0, 0, 0, 0x40000000] }
+    for m in matrix { bytes.put_u32_be(mut tkhd, m) }
+    bytes.put_u32_be(mut tkhd, w << 16)
+    bytes.put_u32_be(mut tkhd, h << 16)
+    var ftyp = brand.to_bytes()
+    ftyp.extend([0u8, 0, 2, 0])
+    ftyp.extend(brand.to_bytes())
+    var media = List<u8>()
+    for k in 0..2000 { media.push(u8.wrap(k)) }
+    var out = mp4_box("ftyp", ftyp)
+    out.extend(mp4_box("mdat", media))
+    out.extend(mp4_box("moov", mp4_box("trak", mp4_box("tkhd", tkhd))))
+    return out
 }
 
 /// GETs `path` with `token`: the status, the Content-Type, and the body.

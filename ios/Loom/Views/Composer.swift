@@ -162,6 +162,8 @@ struct Composer: View {
             box.cardPasted = { ref in session.send(model.previewCard(ref)) }
             box.picturePasted = { data in Task { await attachPhoto(data: data) } }
             box.pictureFailed = { model.notice = "That picture couldn't be read." }
+            box.videoPasted = { url in Task { await attachVideo(url) } }
+            box.videoFailed = { model.notice = "That video couldn't be read." }
             // The keyboard coming back for the field takes the emoji picker's place.
             box.focused = { closeEmoji() }
             // Each change is kept as the chat's draft, once its draft is back in the field.
@@ -377,7 +379,7 @@ struct Composer: View {
         .padding(.horizontal, Tokens.Space.m)
         .padding(.top, Tokens.Space.xs)
         .padding(.bottom, Tokens.Space.s)
-        .photosPicker(isPresented: $choosingPhotos, selection: $photos, maxSelectionCount: 10, matching: .images)
+        .photosPicker(isPresented: $choosingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .onChange(of: photos) { _, items in
             photos = []
             for item in items { Task { await attachPhoto(item) } }
@@ -580,22 +582,29 @@ struct Composer: View {
         case .photo(let data, _):
             await attachPhoto(data: data)
         case .video(let url):
-            let name = "Video \(Composer.stamp()).mov"
-            let folder = Composer.outbox().appendingPathComponent(UUID().uuidString, isDirectory: true)
-            guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
+            await attachVideo(url)
+        }
+    }
+
+    /// A video taken, picked or pasted goes up made smaller, as HEVC at most 1080p in a
+    /// MOV (docs/chat.md, "Videos"), from a copy in the outbox: the one at `url` as it
+    /// is where that can't be done.
+    private func attachVideo(_ url: URL) async {
+        let name = "Video \(Composer.stamp()).mov"
+        let folder = Composer.outbox().appendingPathComponent(UUID().uuidString, isDirectory: true)
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
+            session.model.notice = "That video couldn't be kept to send."
+            return
+        }
+        let out = folder.appendingPathComponent(name)
+        let made = await Camera.smaller(url, to: out)
+        if made != out {
+            guard (try? FileManager.default.copyItem(at: made, to: out)) != nil else {
                 session.model.notice = "That video couldn't be kept to send."
                 return
             }
-            let out = folder.appendingPathComponent(name)
-            let made = await Camera.smaller(url, to: out)
-            if made != out {
-                guard (try? FileManager.default.copyItem(at: made, to: out)) != nil else {
-                    session.model.notice = "That video couldn't be kept to send."
-                    return
-                }
-            }
-            await attach(path: out.path, name: name)
         }
+        await attach(path: out.path, name: name)
     }
 
     // MARK: Emoji
@@ -723,6 +732,15 @@ struct Composer: View {
     /// A photo goes up as a JPEG, which every agent's model takes (docs/chat.md, "Files and
     /// images"), from a copy in the app's temporary folder.
     private func attachPhoto(_ item: PhotosPickerItem) async {
+        // A video picked goes as a video taken does.
+        if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+            guard let movie = try? await item.loadTransferable(type: PickedVideo.self) else {
+                session.model.notice = "That video couldn't be read."
+                return
+            }
+            await attachVideo(movie.url)
+            return
+        }
         guard let data = try? await item.loadTransferable(type: Data.self) else {
             session.model.notice = "That photo couldn't be read."
             return
@@ -799,6 +817,9 @@ final class ComposerBox {
     /// A picture pasted, as its bytes, to attach; or one that couldn't be read.
     @ObservationIgnored var picturePasted: (Data) -> Void = { _ in }
     @ObservationIgnored var pictureFailed: () -> Void = {}
+    /// A video pasted, as a copy of its file, to attach; or one that couldn't be read.
+    @ObservationIgnored var videoPasted: (URL) -> Void = { _ in }
+    @ObservationIgnored var videoFailed: () -> Void = {}
     @ObservationIgnored var focused: () -> Void = {}
     /// Hears each change to what the field holds, to keep it as the chat's draft.
     @ObservationIgnored var edited: () -> Void = {}
@@ -995,7 +1016,8 @@ final class PieceTextView: UITextView {
             pasteLink(url)
             return
         }
-        if !board.hasStrings, board.hasImages, pastePictures(board.itemProviders) { return }
+        let video = board.contains(pasteboardTypes: [UTType.movie.identifier])
+        if !board.hasStrings, board.hasImages || video, pastePictures(board.itemProviders) { return }
         super.paste(sender)
     }
 
@@ -1006,10 +1028,10 @@ final class PieceTextView: UITextView {
     // taken: Paste, item providers (`paste(itemProviders:)`), and the text paste the
     // field does itself (`pasteDelegate`).
 
-    /// Lets the field take pictures as well as words.
+    /// Lets the field take pictures and videos as well as words.
     func takePictures() {
         let words = pasteConfiguration?.acceptableTypeIdentifiers ?? [UTType.text.identifier]
-        pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: words + [UTType.image.identifier])
+        pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: words + [UTType.image.identifier, UTType.movie.identifier])
         pasteDelegate = self
     }
 
@@ -1018,11 +1040,40 @@ final class PieceTextView: UITextView {
         p.hasItemConformingToTypeIdentifier(UTType.image.identifier) && !p.hasItemConformingToTypeIdentifier(UTType.text.identifier)
     }
 
-    /// Attaches each picture among `providers`. Gives whether there was one.
+    /// Whether what came is a video rather than words or a picture (docs/chat.md, "Videos").
+    static func isVideo(_ p: NSItemProvider) -> Bool {
+        p.hasItemConformingToTypeIdentifier(UTType.movie.identifier) && !p.hasItemConformingToTypeIdentifier(UTType.text.identifier) && !isPicture(p)
+    }
+
+    /// Whether what came is attached rather than put in the words: a picture or a video.
+    static func isAttached(_ p: NSItemProvider) -> Bool { isPicture(p) || isVideo(p) }
+
+    /// Attaches each picture and video among `providers`. Gives whether there was one.
     func pastePictures(_ providers: [NSItemProvider]) -> Bool {
         let pictures = providers.filter(Self.isPicture)
         for p in pictures { pastePicture(p) }
-        return !pictures.isEmpty
+        let videos = providers.filter(Self.isVideo)
+        for p in videos { pasteVideo(p) }
+        return !pictures.isEmpty || !videos.isEmpty
+    }
+
+    private func pasteVideo(_ p: NSItemProvider) {
+        // Its file is there only while the handler runs, on the provider's own thread:
+        // copied to the temporary folder first, which `attachVideo` copies on from.
+        _ = p.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { @Sendable [weak self] url, _ in
+            let copy = url.flatMap { url -> URL? in
+                let to = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)
+                return (try? FileManager.default.copyItem(at: url, to: to)) == nil ? nil : to
+            }
+            Task { @MainActor [weak self] in
+                guard let box = self?.box else { return }
+                if let copy {
+                    box.videoPasted(copy)
+                } else {
+                    box.videoFailed()
+                }
+            }
+        }
     }
 
     private func pastePicture(_ p: NSItemProvider) {
@@ -1040,17 +1091,17 @@ final class PieceTextView: UITextView {
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(paste(_:)), UIPasteboard.general.hasImages { return true }
+        if action == #selector(paste(_:)), UIPasteboard.general.hasImages || UIPasteboard.general.contains(pasteboardTypes: [UTType.movie.identifier]) { return true }
         return super.canPerformAction(action, withSender: sender)
     }
 
     override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool {
-        itemProviders.contains(where: Self.isPicture) || super.canPaste(itemProviders)
+        itemProviders.contains(where: Self.isAttached) || super.canPaste(itemProviders)
     }
 
     override func paste(itemProviders: [NSItemProvider]) {
         _ = pastePictures(itemProviders)
-        let words = itemProviders.filter { !Self.isPicture($0) }
+        let words = itemProviders.filter { !Self.isAttached($0) }
         if !words.isEmpty { super.paste(itemProviders: words) }
     }
 
@@ -1195,10 +1246,10 @@ final class PieceTextView: UITextView {
 }
 
 extension PieceTextView: UITextPasteDelegate {
-    /// A picture among what the field pastes itself is attached, and leaves nothing in
-    /// the words; the rest pastes as it would.
+    /// A picture or a video among what the field pastes itself is attached, and leaves
+    /// nothing in the words; the rest pastes as it would.
     func textPasteConfigurationSupporting(_ s: any UITextPasteConfigurationSupporting, transform item: any UITextPasteItem) {
-        if Self.isPicture(item.itemProvider) {
+        if Self.isAttached(item.itemProvider) {
             _ = pastePictures([item.itemProvider])
             item.setNoResult()
         } else {
@@ -1877,6 +1928,22 @@ private struct MentionPicker: View {
             // Once the dictation is over every word is kept.
             let now = self.words.isEmpty || i < self.kept ? self.ink : self.faint
             v.textStorage.addAttribute(.foregroundColor, value: now, range: range)
+        }
+    }
+}
+
+/// A video picked in Photos, as a copy of its file in the temporary folder, which
+/// `attachVideo` makes smaller from: Photos gives the file only while it hands it over.
+struct PickedVideo: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { video in
+            SentTransferredFile(video.url)
+        } importing: { received in
+            let to = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-" + received.file.lastPathComponent)
+            try FileManager.default.copyItem(at: received.file, to: to)
+            return PickedVideo(url: to)
         }
     }
 }

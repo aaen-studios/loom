@@ -9,6 +9,8 @@ module tests.protocol.files
 // - a send with files gives the agent an image and a link to a copy of the
 //   rest, and an image the agent sends back becomes a file block;
 // - messages.search finds words in text and in file names;
+// - a video is kept as its bytes say, with its picture's size, served with its
+//   type and nosniff, and goes to the agent as a link with its type and size;
 // - the owner's storage limit holds.
 //
 //     calx tests/protocol/files.calx
@@ -18,7 +20,7 @@ import std.thread.{sleep}
 import std.process.{exit}
 import shared.obj.{Obj, at, int_at, str_at}
 import shared.client.{Session, reply_text}
-import tests.kit.{Instance, check, fetch, loom, upload}
+import tests.kit.{Instance, check, fetch, fetch_header, loom, mp4_clip, upload}
 
 fn file_blocks(message: Json) -> List<Json> {
     var out = List<Json>()
@@ -140,6 +142,25 @@ fn run(inst: Instance) ! Error {
     let theirs = try bob_app.cmd("q_1", "messages.search", Obj.new().s("query", String("deploy")).done())
     try check(results(theirs) == 0, "no one finds someone else's messages")
     bob_app.close()
+
+    // --- Videos ---
+    let clip = mp4_clip("isom", 1080, 1920, false)
+    let (v1, video) = try upload(base.copy(), token.copy(), "clip.mp4", "application/octet-stream", clip.copy())
+    let video_sha = str_at(video.copy(), "file") ?? String()
+    try check(v1 == 200 and str_at(video.copy(), "mime") == some(String("video/mp4")) and int_at(video.copy(), "width") == some(1080i64) and int_at(video, "height") == some(1920i64), "a video is kept as its bytes say, with its picture's width and height from its track")
+    let (_, turned) = try upload(base.copy(), token.copy(), "IMG_0042.MOV", "video/quicktime", mp4_clip("qt  ", 1920, 1080, true))
+    try check(str_at(turned.copy(), "mime") == some(String("video/quicktime")) and int_at(turned.copy(), "width") == some(1080i64) and int_at(turned, "height") == some(1920i64), "a phone's video, kept on its side, has its sides as it shows")
+    let (_, fake) = try upload(base.copy(), token.copy(), "page.mp4", "video/mp4", "<html><script>alert(1)</script>".to_bytes())
+    try check(str_at(fake, "mime") == some(String("application/octet-stream")), "a file said to be a video that isn't is kept as only bytes")
+    let (g6, vmime, vbody) = try fetch(base.copy(), token.copy(), "/files/{video_sha}")
+    let nosniff = try fetch_header(base.copy(), token.copy(), "/files/{video_sha}", "X-Content-Type-Options")
+    try check(g6 == 200 and vmime == "video/mp4" and vbody == clip and nosniff == "nosniff", "GET /files gives a video with its type, and says not to guess another")
+    try app.send(Obj.new().s("t", String("send")).s("cid", String("m_4")).s("conversation", conversation.copy()).s("text", String("/files")).j("files", Json.Array([Json.Str(video_sha.copy())])).done())
+    let with_video = file_blocks(at(try app.until("event", "message.created"), "message"))
+    try check(with_video.len() == 1 and str_at(with_video[0].copy(), "mime") == some(String("video/mp4")) and int_at(with_video[0].copy(), "width") == some(1080i64), "a send with a video makes its file block, with its size")
+    let told = reply_text(try app.reply())
+    try check(told.contains("link clip.mp4 video/mp4 {clip.len()}"), "the agent gets a video as a link to a copy, with its name, type and size, since it can't watch it")
+    _ = try app.until("event", "run.finished")
     app.close()
 
     // --- The owner's storage limit ---

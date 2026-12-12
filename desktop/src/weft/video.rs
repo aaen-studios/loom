@@ -10,6 +10,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Whether this system has a decoder for a video's pictures: Media Foundation on
+/// Windows, AVFoundation on a Mac. Elsewhere a view's video shows its poster, and one in
+/// the chat is a file (docs/chat.md, "Videos").
+pub const DECODES: bool = cfg!(any(windows, target_os = "macos"));
+
 /// The widest a video's frames are decoded: a view is at most about 700 points wide,
 /// at twice that on a sharp screen.
 pub const WIDE: u32 = 1280;
