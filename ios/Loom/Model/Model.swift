@@ -2312,6 +2312,8 @@ final class Model {
     /// Something to tell the person, once.
     var notice: String?
     var profileDrafts: [String: AgentProfileDraft] = [:]
+    var brainPicker = BrainPickerState()
+    var catalogGeneration = 0
     /// What the update bar says: a newer loom on the App Store, or a newer server.
     var storeBar = StoreBar()
     /// Files for the next message.
@@ -2954,6 +2956,9 @@ final class Model {
     func take(_ f: JSON) {
         if emoji.take(f) || voiceFrame(f) || liveFrame(f) || computerFrame(f) || pcFrame(f) || spaceFrame(f) || countsFrame(f) { return }
         switch f["t"].text {
+        case "acp.changed":
+            programsWanted = true
+            catalogGeneration += 1
         case "core.conn":
             let state = f["state"].text
             if let s = f["server"].string, !s.isEmpty { server = s }
@@ -3321,6 +3326,7 @@ final class Model {
     }
 
     private func result(_ f: JSON) {
+        if brainPicker.receive(f) { return }
         if f["id"].text.hasPrefix("app.profile_") {
             profileAnswered(f)
             return

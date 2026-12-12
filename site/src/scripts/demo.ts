@@ -31,6 +31,7 @@
 // It plays only while it's on screen, and with reduced motion it shows each chat's end instead.
 import { draft } from './draft';
 import { keysIn } from './keys';
+import { modelPicker } from './models';
 import { automaticFace, characters, loopPath, threadOf, threadsIn, tieOf, tiesIn, yarnsIn, type Mood, type Thread } from './thread';
 // Weft's web renderer, as the instance draws views with it: it sets window.weft.
 import '../../../design/weft.js';
@@ -941,9 +942,9 @@ export function play(app: HTMLElement) {
 	subject.addEventListener('input',arrangeDraft);
 	const details = app.querySelector<HTMLElement>('[data-details]')!;
 	const pill = app.querySelector<HTMLButtonElement>('[data-agent-details]')!;
-	const model = app.querySelector<HTMLSelectElement>('.brain select')!;
+	const models = modelPicker(app);
 	const permission = app.querySelector<HTMLSelectElement>('.mode select')!;
-	const preferences = new Map<Chat, [number, number]>();
+	const preferences = new Map<Chat, number>();
 	const slide = (el: HTMLElement, from: string, duration = 230) => {
 		if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 		el.animate([{ translate: from, opacity: 0 }, { translate: '0 0', opacity: 1 }],
@@ -983,12 +984,13 @@ export function play(app: HTMLElement) {
 		if (!recording.hidden) mic?.click();
 		drafts.set(chat, typed.textContent ?? '');
 		typed.textContent = drafts.get(to) ?? '';
-		preferences.set(chat,[model.selectedIndex,permission.selectedIndex]);
+		preferences.set(chat, permission.selectedIndex);
 		chat = to;
 		showSpace(spaces.get(chat));
 		chatPane.scrollTop = 0;
 		slide(chatPane, '0 9px', 180);
-		[model.selectedIndex,permission.selectedIndex] = preferences.get(chat) ?? [0,0];
+		permission.selectedIndex = preferences.get(chat) ?? 0;
+		models.chat(chat === 'moss' ? 'Moss' : 'Juniper');
 		hideDetails();
 		arrangeDraft();
 		app.classList.toggle('in-room', to === 'flat');
@@ -1639,13 +1641,11 @@ export function play(app: HTMLElement) {
 	const syncComposer = () => {
 		const target = editChat();
 		if (!target) return;
-		const index = Array.from(model.options).findIndex(o => o.value === values().get('model'));
 		const mode = Number(values().get('approval'));
 		if (target === chat) {
-			model.selectedIndex = index;
 			permission.selectedIndex = mode;
 		} else {
-			preferences.set(target, [index, mode]);
+			preferences.set(target, mode);
 		}
 	};
 	const machine = panel.querySelector<HTMLElement>('[data-machine-body]')!;
@@ -1669,7 +1669,6 @@ export function play(app: HTMLElement) {
 	};
 	for (const field of fields) field.onchange = () => {
 		values().set(field.dataset.field!, fieldValue(field));
-		if (field.dataset.field === 'model') syncComposer();
 		refreshEditor();
 	};
 	for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-busy], [data-approval]')) {
@@ -1773,13 +1772,7 @@ export function play(app: HTMLElement) {
 		profileActions.hidden = true;
 		if (nav.hidden) return;
 		editing = name;
-		const program = panel.querySelector<HTMLElement>('[data-created-program]')!;
-		program.hidden = !created.has(name);
-		program.textContent = created.get(name) ?? '';
-		const codex = created.get(name) === 'Codex';
-		const models = panel.querySelector<HTMLSelectElement>('[data-field=model]')!;
-		for (const option of models.options) option.hidden = (option.value === 'Default') !== codex;
-		models.disabled = codex;
+		models.edit(name, created.get(name));
 		if (!profiles.has(name)) {
 			const row = sideList.querySelector<HTMLElement>(`[data-agent="${name}"]`)!;
 			profiles.set(name, {name, role: row.dataset.for ?? '', instructions: ''});
@@ -1791,7 +1784,6 @@ export function play(app: HTMLElement) {
 		changeProfile();
 		if (!editorValues.has(name)) {
 			const prefs = new Map(defaults);
-			if (codex) prefs.set('model', 'Default');
 			prefs.set('approval', '0');
 			prefs.set('busy','2');
 			prefs.set('Secluded', String(name === 'Otto'));
@@ -1799,8 +1791,7 @@ export function play(app: HTMLElement) {
 		}
 		const target = editChat();
 		if (target) {
-			const [index, mode] = target === chat ? [model.selectedIndex,permission.selectedIndex] : preferences.get(target) ?? [0,0];
-			values().set('model', model.options[index].value);
+			const mode = target === chat ? permission.selectedIndex : preferences.get(target) ?? 0;
 			values().set('approval', String(mode));
 		}
 		for (const tab of tabs) tab.setAttribute('aria-pressed', String(tab.dataset.tab === page));

@@ -52,6 +52,7 @@ struct ChatView: View {
     /// What the agent used, open in a sheet from the menu (`-usage` at launch opens it).
     @State private var usageOpen = ProcessInfo.processInfo.arguments.contains("-usage")
     @State private var editing: Agent?
+    @State private var choosingBrain: Agent?
     /// The secrets the agent may use without asking, from the ⋯ menu (LOO-702).
     @State private var secretsOpen = false
     /// The live view pinned under the header, open in a sheet, as "message view".
@@ -296,6 +297,7 @@ struct ChatView: View {
                             }
                         }
                         if let agent {
+                            Button("Model and effort", systemImage: "brain") { choosingBrain = agent }
                             Button("Edit agent", systemImage: "pencil") { editing = agent }
                         }
                         Button {
@@ -366,6 +368,14 @@ struct ChatView: View {
             FollowingSheet(agentId: agentId)
         }
         .sheet(item: $editing) { AgentEditor(agent: $0) }
+        .sheet(item: $choosingBrain) { agent in
+            NavigationStack {
+                List { BrainChoices(agent: agent, profile: nil) }
+                    .navigationTitle("This chat")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("Close") { choosingBrain = nil } }
+            }
+        }
         .sheet(isPresented: warming || thread != nil || roomId != nil ? .constant(false) : $usageOpen) {
             AgentUsageSheet(agentId: agentId)
         }

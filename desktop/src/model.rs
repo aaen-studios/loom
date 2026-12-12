@@ -29,6 +29,7 @@ pub mod member_backup;
 pub mod model_fallback;
 mod older;
 pub mod pc_control;
+pub mod picker;
 pub mod pools;
 mod popover;
 pub mod popup;
@@ -251,6 +252,7 @@ impl Agent {
     }
 
     /// Whether option `id` follows the default, with no pick of the agent's own.
+    #[cfg(test)]
     pub fn follows(&self, id: &str) -> bool {
         !self.config.iter().any(|(k, _)| k == id)
     }
@@ -7798,6 +7800,12 @@ impl ViewUpload {
 
 #[derive(Default)]
 pub struct Model {
+    pub picker: picker::Picker,
+    pub picker_saved: bool,
+    preview_wanted: Option<String>,
+    chip_key: Option<(String, String)>,
+    chip_request: String,
+    chip: Option<picker::Brain>,
     /// The person's own emoji, the suggestion row and the picker (src/emoji.rs).
     pub emoji: crate::emoji::Emojis,
     /// The files the composer's @ picker last found: for which agent and query, and
@@ -8523,6 +8531,20 @@ impl Model {
     /// The frames to send the core for the lists that changed.
     pub fn fetches(&mut self) -> Vec<Value> {
         let mut out = Vec::new();
+        if let Some(name) = self.preview_wanted.take() {
+            out.extend(self.refresh_models(&name));
+        }
+        if self.synced && self.open_room.is_none() {
+            if let (Some(chat), Some(program)) = (self.conversation(), self.chat_program()) {
+                let key = (chat, program);
+                if self.chip_key.as_ref() != Some(&key) {
+                    self.chip_request = self.id("app.chip");
+                    self.chip = None;
+                    out.push(json!({"t":"cmd","name":"acp.picker","id":self.chip_request,"args":{"agent":self.selected,"conversation":key.0,"current_only":true}}));
+                    self.chip_key = Some(key);
+                }
+            }
+        }
         if std::mem::take(&mut self.revisions_stale) && self.editing.is_some() {
             out.push(self.revisions_cmd());
         }
@@ -9676,6 +9698,10 @@ impl Model {
             "counts" => self.counts_came(f),
             // How the star card stands, told to the desktop apps as it changes.
             "star" => self.star_said(f),
+            "acp.changed" => {
+                self.programs_stale = true;
+                self.chip_key = None;
+            }
             "core.server" => {
                 self.version = Some(ServerVersion {
                     loom: s(f, "loom"),
@@ -10041,6 +10067,9 @@ impl Model {
                 self.dirty.insert(List::Sidebar);
             }
             "conversation" => {
+                if f.pointer("/conversation/program").is_some() {
+                    self.chip_key = None;
+                }
                 self.dirty.insert(List::Conversations);
                 self.dirty.insert(List::Messages);
             }
@@ -10613,6 +10642,9 @@ impl Model {
 
     fn result(&mut self, f: &Value) {
         let id = s(f, "id");
+        if self.picker_result(&id, f) {
+            return;
+        }
         if id.starts_with("app.shape_") || id.starts_with("app.drawing_") {
             self.legacy_looks.answered(
                 &id,
@@ -11968,6 +12000,7 @@ impl Model {
                     .collect();
             }
             List::Agents => {
+                self.chip_key = None;
                 self.agents = items
                     .iter()
                     .map(|a| Agent {
@@ -15448,7 +15481,7 @@ impl Model {
         )
     }
 
-    /// Has one of an agent's options, such as its model, follow the default again.
+    #[cfg(test)]
     pub fn follow_config(&mut self, agent: &str, option: &str) -> Option<Value> {
         let a = Rc::make_mut(&mut self.agents)
             .iter_mut()
@@ -15460,8 +15493,7 @@ impl Model {
         )
     }
 
-    /// Picks a value of one of an agent's options, such as its model. It shows
-    /// at once; the instance sets each session to it before its next prompt.
+    #[cfg(test)]
     pub fn set_config(&mut self, agent: &str, option: &str, value: &str) -> Option<Value> {
         let a = Rc::make_mut(&mut self.agents)
             .iter_mut()

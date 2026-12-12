@@ -40,6 +40,8 @@ use crate::tokens::*;
 mod editor;
 #[path = "folio.rs"]
 mod folio;
+#[path = "picker.rs"]
+mod picker;
 #[path = "settings.rs"]
 mod settings;
 use settings::{settings_found, settings_groups, system_dark};
@@ -1102,6 +1104,8 @@ pub struct Loom {
     asked_programs: bool,
     /// Search over the ACP Registry on the brain step.
     brain_find_in: Entity<InputState>,
+    model_search: Entity<InputState>,
+    picker_width: f32,
     make: Making,
     /// When the window opened, for the splash.
     launched: Option<Instant>,
@@ -1513,6 +1517,17 @@ impl Loom {
         let code_in = input(window, cx, "Setup code", false);
         let add_code_in = input(window, cx, "K7QF-M2XD@loom.example.com", false);
         let brain_find_in = input(window, cx, "Search brains", false);
+        let model_search = input(window, cx, "Search brains and models", false);
+        cx.subscribe_in(
+            &model_search,
+            window,
+            |_: &mut Loom, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
         cx.subscribe_in(
             &brain_find_in,
             window,
@@ -2064,6 +2079,24 @@ ACTA_KEY=secret:ACTA_KEY",
                             _ => {}
                         }
                         changed |= crate::perf::step("take", || loom.model.take(&v));
+                        if v["t"] == "acp.changed"
+                            && (loom.menu == Some(Menu::Model)
+                                || loom.popup == Some(Screen::EditAgent))
+                            && !loom.model.picker.changed()
+                            && !loom.model.picker.busy()
+                        {
+                            if let Some(frame) = loom
+                                .model
+                                .open_picker(loom.popup == Some(Screen::EditAgent))
+                            {
+                                loom.send(frame);
+                            }
+                        }
+                        if std::mem::take(&mut loom.model.picker_saved)
+                            && loom.menu == Some(Menu::Model)
+                        {
+                            loom.menu = None;
+                        }
                     }
                     if only_deltas {
                         if changed {
@@ -2436,6 +2469,8 @@ ACTA_KEY=secret:ACTA_KEY",
             show_code: false,
             asked_programs: false,
             brain_find_in,
+            model_search,
+            picker_width: 400.,
             make: Making::default(),
             launched: None,
             keys: cx.focus_handle(),
@@ -13006,17 +13041,18 @@ ACTA_KEY=secret:ACTA_KEY",
         // A chat on a fallback model shows that model, in the warn colour, never the
         // agent's pick (model/model_fallback.rs).
         let fallback = self.model.model_now().is_some();
-        let icon = self.brain_icon(self.model.program_listed(&agent.program), BRAIN_ICON);
+        let program = self
+            .model
+            .chat_program()
+            .unwrap_or_else(|| agent.program.clone());
+        let icon = self.brain_icon(self.model.program_listed(&program), BRAIN_ICON);
         let open = self.menu == Some(Menu::Model);
-        let menu = open.then(|| self.brain_menu(agent, cx));
+        let menu = open.then(|| self.model_panel(false, cx));
         Some(
             div()
                 .id("brain-chip")
                 .role(Role::Button)
-                .aria_label(format!(
-                    "{}: {picked}",
-                    self.model.program_title(&agent.program)
-                ))
+                .aria_label(format!("{}: {picked}", self.model.program_title(&program)))
                 .relative()
                 .occlude()
                 .flex_none()
@@ -13029,9 +13065,9 @@ ACTA_KEY=secret:ACTA_KEY",
                 .soft_hover(transparent_black(), p.hover, None)
                 .when(open, |d| d.bg(p.hover))
                 .tooltip(tip_text(if cut || fallback {
-                    format!("{}: {picked}", self.model.program_title(&agent.program))
+                    format!("{}: {picked}", self.model.program_title(&program))
                 } else {
-                    self.model.program_title(&agent.program)
+                    self.model.program_title(&program)
                 }))
                 .flex()
                 .items_center()
@@ -13044,10 +13080,15 @@ ACTA_KEY=secret:ACTA_KEY",
                             .text_color(p.ink_3),
                     )
                 })
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|this, _, window, cx| {
                     this.menu = if this.menu == Some(Menu::Model) {
                         None
                     } else {
+                        this.model_search
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        if let Some(f) = this.model.open_picker(false) {
+                            this.send(f);
+                        }
                         Some(Menu::Model)
                     };
                     cx.notify();
@@ -13058,99 +13099,17 @@ ACTA_KEY=secret:ACTA_KEY",
                             anchored()
                                 .anchor(Anchor::BottomLeft)
                                 .snap_to_window_with_margin(px(space::S))
-                                .child(div().pt(px(space::XS)).child(menu)),
+                                .child(
+                                    div()
+                                        .id("model-menu")
+                                        .pt(px(space::XS))
+                                        .child(menu)
+                                        .on_click(|_, _, cx| cx.stop_propagation()),
+                                ),
                         )),
                     )
                 }),
         )
-    }
-
-    /// The brain chip's menu: each setting under its name, with the person's default
-    /// marked on its choice. Picking that one has the agent follow the default, and
-    /// picking another gives it its own.
-    fn brain_menu(&self, agent: &model::Agent, cx: &mut Context<Self>) -> Div {
-        let p = self.p;
-        let mut panel = div()
-            .occlude()
-            .min_w(px(220.0))
-            .p(px(space::XS))
-            .flex()
-            .flex_col()
-            .menu_look(p)
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.menu = None;
-                cx.notify();
-            }));
-        for (n, o) in agent.picks().into_iter().enumerate() {
-            let follows = agent.follows(&o.id);
-            let on = agent.chosen(&o.id);
-            let default = agent.followed(&o.id);
-            panel = panel.child(
-                div()
-                    .px(px(space::S + 1.0))
-                    .pt(px(if n == 0 { space::XS } else { space::M }))
-                    .pb(px(space::XS))
-                    .text_size(px(size::CAPTION))
-                    .text_color(p.ink_3)
-                    .child(o.name.clone()),
-            );
-            for (value, name) in o.values.clone() {
-                let (agent_id, option) = (agent.id.clone(), o.id.clone());
-                let is_default = value == default;
-                let picked = if follows { is_default } else { value == on };
-                panel = panel.child(
-                    self.pick_row(format!("pick-{}-{value}", o.id), name, picked, is_default)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let f = if is_default {
-                                this.model.follow_config(&agent_id, &option)
-                            } else {
-                                this.model.set_config(&agent_id, &option, &value)
-                            };
-                            if let Some(f) = f {
-                                this.send(f);
-                            }
-                            cx.notify();
-                        })),
-                );
-            }
-        }
-        panel
-    }
-
-    /// One choice in a setting's menu, ticked when it's the one, and saying so beside
-    /// the person's default.
-    fn pick_row(&self, id: String, label: String, picked: bool, default: bool) -> Stateful<Div> {
-        let p = self.p;
-        div()
-            .id(SharedString::from(id))
-            .flex()
-            .items_center()
-            .flex_none()
-            .h(px(MENU_ROW))
-            .gap(px(space::S + 1.0))
-            .pl(px(space::S + 1.0))
-            .pr(px(space::S - 1.0))
-            .rounded(px(radius::ROW))
-            .cursor_pointer()
-            .text_size(px(size::SMALL))
-            .text_color(p.ink)
-            .soft_hover(transparent_black(), p.hover, None)
-            .child(div().flex_1().child(label))
-            .when(default, |d| {
-                d.child(
-                    div()
-                        .text_size(px(size::CAPTION))
-                        .text_color(p.ink_3)
-                        .child("default"),
-                )
-            })
-            .when(picked, |d| {
-                d.child(
-                    div()
-                        .text_color(p.ink_2)
-                        .child(Icon::new(Ico::Check).small()),
-                )
-            })
     }
 
     /// Opens a right-click menu at the pointer, in place of any menu open.
@@ -17412,6 +17371,11 @@ ACTA_KEY=secret:ACTA_KEY",
             self.send(f);
         }
         for f in self.model.edit_agent(id) {
+            self.send(f);
+        }
+        self.model_search
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        if let Some(f) = self.model.open_picker(true) {
             self.send(f);
         }
         self.fresh_armed = false;
@@ -33645,14 +33609,6 @@ fn ran_short(ms: i64) -> String {
     }
 }
 
-/// A value of an option by its name, or as it is when the option doesn't name it.
-fn value_name(o: &model::ConfigOption, value: &str) -> String {
-    o.values
-        .iter()
-        .find(|(v, _)| v == value)
-        .map_or_else(|| value.to_string(), |(_, name)| name.clone())
-}
-
 /// A check's digits with a thin space between each, so they read one by one.
 /// The server's address in a code to paste, `K7QF-M2XD@loom.example.com`: what's after
 /// the first `@`, with https:// when it has none. None for anything else, such as a
@@ -34973,6 +34929,7 @@ impl Render for Loom {
         self.edit_composer(window, cx);
         self.sync_server_name(window, cx);
         self.window_h = window.viewport_size().height.as_f32();
+        self.picker_width = (window.viewport_size().width.as_f32() - 32.).clamp(210., 400.);
         let ww = window.viewport_size().width.as_f32();
         if self.bar.fit(ww, self.beside()) {
             cx.notify();
@@ -35384,6 +35341,7 @@ fn program_maker(name: &str) -> &'static str {
         "claude" => "Anthropic",
         "codex" => "OpenAI",
         "gemini" => "Google",
+        "devin" => "Cognition",
         "goose" => "Block",
         _ => "",
     }

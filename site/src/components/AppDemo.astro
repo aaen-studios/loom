@@ -192,6 +192,13 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	</button>
 </template>
 <div class="app railed" data-demo role="region" aria-label="loom's desktop app, with an agent at work">
+	<div data-model-menu hidden role="dialog" aria-label="Models">
+		<header><button type="button" data-model-back>All brains</button><b>This chat</b><button type="button" data-model-close>Close</button></header>
+		<input type="search" placeholder="Search brains and models" aria-label="Search brains and models" />
+		<div data-model-results></div>
+		<div data-effort></div>
+		<footer><span></span><button type="button" data-model-apply>Apply to chat</button></footer>
+	</div>
 	<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
 	<aside class="side">
 		<div class="side-top">
@@ -448,11 +455,12 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				</select>
 			</nav>
 			<div data-pane="brain" hidden>
-				<b data-created-program hidden></b>
-				<div class="edit-pair">
-					<label>Model<select data-field="model"><option>Opus 5.5</option><option>Sonnet</option><option hidden>Default</option></select></label>
-					<label>Effort<select data-field="effort">{['Low','Medium','High','Xhigh','Max'].map(v => <option selected={v==='Medium'}>{v}</option>)}</select></label>
-				</div>
+				<b>Agent default</b>
+				<div data-programs></div>
+				<button type="button" class="edit-row" data-default-model>Model <b></b></button>
+				<div data-effort></div>
+				<label class="edit-row" data-include-chat>Also move this chat with a summary<input type="checkbox"/></label>
+				<button type="button" data-save-model>Save default</button>
 				<label class="edit-row backup">Backup program<select data-field="backup"><option>Claude Agent (default)</option><option>None</option><option>Devin</option><option>OpenCode</option></select></label>
 				<div class="edit-row">
 					<b>While answering</b>
@@ -463,6 +471,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					<label>Daily tokens<select data-field="tokens"><option>0 of 1M</option><option>0 of 5M</option><option>0 of 10M</option></select></label>
 				</div>
 				<label class="edit-row">Suggest next message<input type="checkbox" data-field="suggest" checked/></label>
+				<div class="edit-row" data-chat-brain>This chat <b></b></div>
 			</div>
 			<div data-pane="permissions" hidden>
 				<b>Ask before acting</b>
@@ -979,10 +988,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 
 		<div class="composer-wrap">
 			<div class="composer-tools">
-				<label class="chip brain">
+				<button type="button" class="chip brain" aria-label="Model and effort">
 					{claude?.icon && <span class="brain-icon" title={claude.name} style={`--icon: url(${claude.icon})`} />}
-					<select aria-label="Model"><option>Opus 5.5</option><option>Sonnet</option></select>
-				</label>
+					<span data-model-name>Opus 5.5</span>
+				</button>
 				<label class="chip mode">
 					<svg class="i" viewBox="0 0 24 24"><path d="M12 2C9 4 6 5 4 5v7q0 6 8 10 8-4 8-10V5q-4 0-8-3ZM9 12l2 2 4-4"/></svg>
 					<select aria-label="Permissions"><option>Asks when it's risky</option><option>Asks first</option><option>Doesn't ask</option></select>
@@ -2041,6 +2050,33 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.chip.brain {
 		gap: 6px;
 	}
+	[data-model-menu] { position:absolute; z-index:110; inset:auto auto 114px 50%; translate:-50% 0; display:flex; flex-direction:column; gap:12px; width:min(400px,calc(100% - 28px)); max-height:calc(100% - 138px); padding:16px; background:var(--bg); border:1px solid var(--line); border-radius:20px; box-shadow:0 14px 40px #0002; }
+	[data-model-menu][hidden], [data-include-chat][hidden], [data-model-menu] [hidden] { display:none; }
+	[data-model-menu][data-editor] { bottom:50%; translate:-50% 50%; }
+	[data-model-menu] :is(header,footer), [data-effort], [data-programs], [data-model-results] :global(header) { display:flex; align-items:center; justify-content:space-between; gap:7px; }
+	[data-model-menu] input { box-sizing:border-box; border:none; background:var(--side); color:var(--ink); padding:11px; border-radius:12px; font:inherit; width:100%; }
+	[data-model-results] { overflow:auto; min-height:96px; max-height:346px; overscroll-behavior:contain; }
+	[data-model-results] :global(header) { padding:8px; font-weight:600; }
+	[data-model-menu] :global(button), [data-programs] :global(button), [data-effort] :global(button), [data-save-model] { cursor:pointer; font:inherit; border:0; border-radius:10px; font-size:13px; padding:7px 10px; color:var(--ink); background:var(--side); }
+	[data-model-results] :global(button.row-choice) { display:block; width:100%; text-align:left; background:none; font-size:15px; padding:10px; }
+	[data-model-results] :global(button.row-choice:is(:hover,[aria-pressed=true])), [data-programs] :global([aria-pressed=true]) { background:color-mix(in srgb,var(--tint, #9185dc) 16%,var(--bg)); }
+	[data-model-results] :global(small) { display:block; color:var(--ink-2); margin-top:3px; }
+	[data-programs] { margin:14px 0; flex-wrap:wrap; }
+	[data-programs] :global(button) { flex:1; padding:14px 6px; }
+	[data-effort] { flex-direction:column; font-size:14px; }
+	[data-effort] > :global(div) { display:flex; width:100%; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; }
+	[data-effort] :global(div div) { display:flex; flex-wrap:wrap; padding:3px; background:var(--side); border-radius:12px; }
+	[data-effort] :global(button) { padding:6px 8px; }
+	[data-model-menu] [data-effort] { min-height:0; max-height:184px; overflow:auto; }
+	@media (max-width:600px) {
+		[data-model-menu]:not([data-editor]) { bottom:12px; max-height:calc(100% - 24px); }
+		[data-model-menu] { font-size:14px; gap:8px; }
+		[data-effort] :global(button) { font-size:12px; padding:7px 5px; }
+	}
+	[data-effort] :global(button[aria-pressed=true]) { background:var(--bg); box-shadow:0 1px 4px #0002; }
+	[data-default-model] { width:100%; }
+	[data-model-menu] footer button, .app [data-save-model] { background:var(--ink); color:var(--bg); }
+	.app [data-save-model] { margin-top:14px; }
 	/* The program's icon from the ACP Registry, drawn in the chip's ink, as the app draws it. */
 	.brain-icon {
 		width: 16px;

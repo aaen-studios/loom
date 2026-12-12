@@ -6,6 +6,26 @@ import Testing
 /// making it, and a thread easing between moods rather than jumping.
 @MainActor
 @Suite struct NewAgentTests {
+    @Test func searchAllModelsAndMoveOnlyThisChat() async throws {
+        let session = try await sampleSession()
+        let model = session.model
+        #expect(await eventually { model.conversation(of: "a_1") != nil })
+        let chat = try #require(model.conversation(of: "a_1"))
+        let args: JSON = ["agent":"a_1", "conversation":JSON(chat)]
+        session.send(model.brainRequest("acp.picker", args))
+        #expect(await eventually { model.brainPicker.current == "claude" })
+        let devin = try #require(model.brainPicker.programs.first { $0.id == "devin" })
+        #expect(devin.rows(query: "", all: false).count == 2)
+        #expect(devin.rows(query: "6.3", all: true).first?.name == "GPT-6.3 Astra")
+        #expect(devin.rows(query: "devin astra", all: false).count == 1)
+        session.send(model.brainRequest("conversation.move", ["conversation":JSON(chat),"program":"devin","config":["model":"GPT-6.3 Astra"]]))
+        #expect(await eventually { model.brainPicker.applied })
+        session.send(model.brainRequest("acp.picker", args))
+        #expect(await eventually { model.brainPicker.programs.first?.id == "devin" })
+        #expect(model.brainPicker.programs.first?.config["model"] == "GPT-6.3 Astra")
+        #expect(model.agent("a_1")?.program == "claude")
+    }
+
     @Test func editAnotherAgentWithoutOpeningItsChatOrResendingInstructions() async throws {
         let session = try await sampleSession()
         let model = session.model

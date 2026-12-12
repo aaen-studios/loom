@@ -594,6 +594,14 @@ How an update of the instance stands, to every owner and admin connected, each t
 - `version`: the release it's for, once it's known. `why`: why it failed. `now`: it stops what runs rather than waiting. `auto`: the instance started it itself.
 - In a container, where loom's updater swaps it ([Updating the instance](#updating-the-instance)): `container` (`true`), `step`, the step it's at (`backup`, `pull`, `wait`, `switch` or `check`, and `done` once it answers as the new release, with `state` `latest`), `from`, the release it ran before, `steps`, each step in order as `{step, state, detail?}`, its `state` `done`, `now`, `failed` or `later` and its `detail` the backup's file name on `backup` and who's replying on `wait` ("Pip is replying"), `back` (`true` when the updater went back to `from`, which `why` says), and `release`, the release's notes as [What's new](#whats-new) gives one. `state` is as elsewhere: `downloading` while it backs up and pulls, `waiting` while it waits, `restarting` from the switch until the new loom has heard from its updater, then `failed` or `latest`.
 
+### Picking a brain
+
+- `acp.changed` is a frame without a payload. Refresh `acp.list` when the installed programs change, including changes made by the server CLI.
+- `acp.picker` takes `agent`, optional `conversation`, `editor` and `current_only`. It returns `current`, `chat` (the chat's program), `preview` (whether the app can request previews), and `programs` in current-first order. Each program has `name`, `title`, `options`, inherited `defaults`, their `default_label` and its own `config`. `editor: true` selects the agent default rather than the conversation. `current_only: true` skips the other programs.
+- `acp.models` takes `program` and optionally `model`. It returns `options` from a separate session with no prompt or MCP servers. A newer preview from the same device replaces the previous request. Sandboxed accounts use learned options instead. Both picker commands are for devices.
+- `conversation.move` accepts `config` in a direct chat. It replaces that chat's overrides for the selected program. `{}` follows inherited choices. Changing only settings does not move the chat or queue a summary.
+- `agent.update` accepts `conversation` and `move_chat` with `acp_agent`. With `false`, a change of program leaves that chat on its old program. With `true`, it also moves the chat, clears its overrides and queues a summary if the program changed. Omitting `move_chat` retains the previous behavior.
+
 ### `acp.updates`
 
 The brains (agent programs) with a newer version in the ACP Registry, or whose update is under way or failed, to every owner and admin connected, each time that changes ([A brain's updates](../docs/acp.md#a-brains-updates)). It isn't an event, so it isn't kept: a device that connects later gets it in `welcome`'s `acp_updates`.

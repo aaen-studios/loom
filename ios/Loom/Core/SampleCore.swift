@@ -14,6 +14,7 @@ final class SampleCore: CoreLink, @unchecked Sendable {
     private var linkWaiting = false
     private var agents: [JSON]
     private var conversations: [JSON]
+    private var chatBrains: [String:JSON] = [:]
     var messages: [String: [JSON]]
     /// What Acta, T3 and Spools keep as the person uses them (SampleIntegrations.swift).
     var kept = SampleKept()
@@ -550,6 +551,28 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                     event("worker.updated", ["worker": .object(o)])
                 }
                 tell(["t": "result", "id": f["id"], "ok": true, "value": [:]])
+            case "acp.picker":
+                let args = f["args"]
+                let agent = agents.first { $0["id"] == args["agent"] } ?? .null
+                let moved = chatBrains[args["conversation"].text] ?? .null
+                let chat = moved["program"].string ?? agent["acp_agent"].text
+                let editing = args["editor"].bool == true
+                let current = editing ? agent["acp_agent"].text : chat
+                let samples = [("claude", "Claude", ["Opus 5.5", "Sonnet"]), ("codex", "Codex", ["GPT-6.3"]),
+                               ("devin", "Devin", ["Adaptive", "SWE", "GPT-6.3 Astra"])]
+                let programs: [JSON] = samples.sorted { $0.0 == current && $1.0 != current }.map { name, title, models in
+                    let choices: [JSON] = models.map { ["value": JSON($0), "name": JSON($0)] }
+                    let effort: JSON = ["category":"thought_level", "name":"Effort", "id":"effort", "value":"High",
+                                          "options":[["value":"Low","name":"Low"],["value":"High","name":"High"]]]
+                    let model: JSON = ["category":"model", "name":"Model", "id":"model", "value":JSON(models[0]), "options":.array(choices)]
+                    let own = agent["acp_agent"].text == name ? agent["config"] : .null
+                    return ["name":JSON(name), "title":JSON(title), "options":[model, effort], "defaults":editing ? .null : own,
+                            "config":editing ? own : (name == current ? moved["config"] : .null)]
+                }
+                tell(["t":"result","id":f["id"],"ok":true,"value":["current":JSON(current),"chat":JSON(chat),"programs":.array(programs)]])
+            case "conversation.move":
+                chatBrains[f["args"]["conversation"].text] = f["args"]
+                tell(["t":"result","id":f["id"],"ok":true,"value":[:]])
             case "acp.list":
                 // Two brains, for a new agent's (LOO-71), Claude Code's with its plan's
                 // limits (LOO-335): the session's resetting in a few hours, the week's on a
@@ -575,11 +598,20 @@ final class SampleCore: CoreLink, @unchecked Sendable {
                 let args = f["args"]
                 guard let i = agents.firstIndex(where: { $0["id"] == args["agent"] }),
                       case .object(var next) = agents[i] else { return }
-                for key in ["name", "for", "instructions", "color", "shape", "permission", "private"] where !args[key].isNull {
+                if !args["acp_agent"].isNull {
+                    let chat = args["conversation"].text
+                    if args["move_chat"].bool == true {
+                        chatBrains[chat] = ["program": args["acp_agent"]]
+                    } else if chatBrains[chat] == nil {
+                        chatBrains[chat] = ["program": agents[i]["acp_agent"], "config": agents[i]["config"]]
+                    }
+                    next["config"] = .null
+                }
+                for key in ["name", "for", "instructions", "color", "shape", "permission", "private", "acp_agent"] where !args[key].isNull {
                     next[key] = args[key]
                 }
                 if case .object(let changes) = args["config"] {
-                    var config = stringsOf(agents[i]["config"])
+                    var config = stringsOf(next["config"] ?? .null)
                     for (key, value) in changes { config[key] = value.string }
                     next["config"] = .object(config.mapValues { JSON($0) })
                 }

@@ -49,8 +49,18 @@ impl Loom {
             .cursor_pointer()
             .relative()
             .min_w_0()
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 this.edit_pop = (!open).then(|| key.clone());
+                if !open && key == "edit-model" {
+                    this.model_search.update(cx, |input, cx| {
+                        input.set_value("", window, cx);
+                        input.focus(window, cx);
+                    });
+                    let program = this.model.picker.selected.clone();
+                    if let Some(f) = this.model.refresh_models(&program) {
+                        this.send(f);
+                    }
+                }
                 cx.notify();
             }))
             .when(open, |d| {
@@ -377,82 +387,7 @@ impl Loom {
         let p = self.p;
         let defaults = &self.model.defaults;
         let mut body = div().flex().flex_col().gap(px(22.)).text_size(px(15.));
-        let mut tiles = div().flex().gap(px(14.)).when(compact, |d| d.flex_col());
-        let options = a.picks();
-        let stack = compact || options.len() > 2;
-        for o in &options {
-            let model = o.category == "model";
-            let key = format!("edit-pick-{}", o.id);
-            let default = a.followed(&o.id);
-            let (agent, option) = (a.id.clone(), o.id.clone());
-            let mut choices = o.values.clone();
-            if !choices.iter().any(|(v, _)| v == &default) {
-                choices.insert(0, (default.clone(), value_name(o, &default)));
-            }
-            let menu = self.edit_choice(
-                &key,
-                choices,
-                (!a.follows(&o.id)).then(|| a.chosen(&o.id)),
-                default,
-                Rc::new(move |this, v| match v {
-                    None => this.model.follow_config(&agent, &option),
-                    Some(v) => this.model.set_config(&agent, &option, v),
-                }),
-                cx,
-            );
-            let value = value_name(o, &a.chosen(&o.id));
-            let label = value
-                .strip_prefix(&format!("{} ", o.name))
-                .unwrap_or(&value);
-            let tile = div()
-                .when(!stack, |d| {
-                    d.flex_1().flex_grow(if model { 1.65 } else { 1. })
-                })
-                .rounded(px(18.))
-                .bg(if model {
-                    motion::mix(p.bg, thread::color(&a.color, p.dark), 0.11)
-                } else {
-                    p.side
-                })
-                .h(px(if stack { 90. } else { 124. }))
-                .px(px(20.))
-                .flex()
-                .gap(px(12.))
-                .items_center()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(if stack { 7. } else { 17. }))
-                        .child(
-                            div()
-                                .text_size(px(14.))
-                                .text_color(p.ink_2)
-                                .child(o.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(if model && !stack { 28. } else { 21. }))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(label.to_owned()),
-                        ),
-                )
-                .child(arrow());
-            tiles = tiles.child(self.editor_picker(
-                &key,
-                &format!("{}: {label}", o.name),
-                tile,
-                menu,
-                cx,
-            ));
-        }
-        if !options.is_empty() {
-            body = body.child(tiles.when(stack, |d| d.flex_col()));
-        }
-
+        body = body.child(self.default_picker(compact, cx));
         let backup = if defaults.backup.is_empty() {
             "none"
         } else {

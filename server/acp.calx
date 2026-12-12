@@ -736,6 +736,7 @@ const TITLE_MOST: usize = 100
 // with no title, what kind of call it is and the file it touches. The command
 // stays in the call's `input`.
 pub fn tool_title(call: Json) -> String {
+    if let (server, tool, _) = wrapped_mcp(call.copy()) { return "{server}: {tool}" }
     if let said = described(call.copy()) {
         let line = first_line(said)
         if line.len() > 0 { return line }
@@ -756,7 +757,36 @@ pub fn tool_title(call: Json) -> String {
 // The tool's name as its program names it, as Claude's adapter gives it in
 // `_meta.claudeCode.toolName` (Bash, Read, mcp__acta__get_task), or "".
 pub fn tool_name(call: Json) -> String {
-    return str_at(at(at(call, "_meta"), "claudeCode"), "toolName") ?? String()
+    if let (server, tool, _) = wrapped_mcp(call.copy()) { return "mcp__{server}__{tool}" }
+    return tool_meta(call, "toolName") ?? String()
+}
+
+fn tool_meta(call: Json, key: str) -> String? {
+    let meta = at(call, "_meta")
+    for who in ["claudeCode", "devin", "cognition.ai"] {
+        if let v = str_at(at(meta.copy(), who), key) { return some(v) }
+    }
+    return (meta.get("cognition.ai/{key}") ?? Json.Null).as_str()
+}
+
+pub fn wrapped_mcp(call: Json) -> (String, String, Json)? {
+    let name = tool_meta(call.copy(), "toolName") ?? str_at(call.copy(), "title") ?? String()
+    if name != "mcp_call_tool" and name != "mcp_list_tools" and name != "mcp_read_resource" { return none }
+    let input = at(call, "rawInput")
+    let server = str_at(input.copy(), "server_name") else return none
+    if server.len() == 0 { return none }
+    if name != "mcp_call_tool" { return some((server, name, input)) }
+    let tool = str_at(input.copy(), "tool_name") else return none
+    if tool.len() == 0 { return none }
+    let args = input.get(String("arguments")) ?? Obj.new().done()
+    if let Json.Object(_) = args { return some((server, tool, args)) }
+    return none
+}
+
+// The same tools session_meta delegates to loom. The person's rules still
+// apply before this, and Code Mode checks each call in the script itself.
+pub fn handled_by_loom(server: String, tool: String) -> bool {
+    return server == "loom" and allowed_tools().contains(tool)
 }
 
 // Whether a tool call update says anything of the title: a title, or a
@@ -778,7 +808,7 @@ fn described(call: Json) -> String? {
 // Agent call that started it, in `_meta.claudeCode.parentToolUseId`. None for
 // the agent's own.
 pub fn parent_of(update: Json) -> String? {
-    let id = str_at(at(at(update, "_meta"), "claudeCode"), "parentToolUseId") ?? String()
+    let id = tool_meta(update.copy(), "parentToolUseId") ?? tool_meta(update, "parentToolCallId") ?? String()
     return if id.len() > 0 { some(id) } else { none }
 }
 
@@ -790,6 +820,7 @@ pub fn parent_of(update: Json) -> String? {
 // titles steps.mcp_parts reads, `server: tool` and `server - tool (MCP)`.
 // None for a call that isn't one.
 pub fn mcp_call(call: Json) -> (String, String, Json)? {
+    if let wrapped = wrapped_mcp(call.copy()) { return some(wrapped) }
     let input = at(call.copy(), "rawInput")
     let wrapped = at(input.copy(), "arguments")
     if let Json.Object(_) = wrapped {
@@ -809,6 +840,22 @@ pub fn mcp_call(call: Json) -> (String, String, Json)? {
         if let (server, tool) = steps.mcp_parts(named.copy()) { return some((server, tool, args.copy())) }
     }
     return none
+}
+
+@test
+fn wrapped_calls_use_the_inner_tool_and_arguments() {
+    let call = parse(#"{"title":"mcp_call_tool","rawInput":{"server_name":"loom","tool_name":"run_code","arguments":{"doing":"Read notes"}},"_meta":{"cognition.ai/parentToolCallId":"p"}}"#)!
+    let (server, tool, args) = mcp_call(call.copy())!
+    assert(server == "loom" and tool == "run_code" and str_at(args, "doing") == some(String("Read notes")))
+    assert(parent_of(call) == some(String("p")))
+    assert(handled_by_loom(server.copy(), tool.copy()))
+    assert(not handled_by_loom(String("other"), tool.copy()))
+    assert(not handled_by_loom(server, String("notify")))
+    let (listed, operation, _) = mcp_call(parse(#"{"title":"mcp_list_tools","rawInput":{"server_name":"notes"}}"#)!)!
+    assert(listed == "notes" and operation == "mcp_list_tools")
+    let (_, read, resource) = mcp_call(parse(#"{"_meta":{"devin":{"toolName":"mcp_read_resource"}},"rawInput":{"server_name":"notes","uri":"notes:one"}}"#)!)!
+    assert(read == "mcp_read_resource" and str_at(resource, "uri") == some(String("notes:one")))
+    assert(wrapped_mcp(parse(#"{"title":"Shell","rawInput":{"server_name":"loom","tool_name":"run_code"}} "#)!) == none)
 }
 
 @test
@@ -979,12 +1026,87 @@ pub fn offered(config: Json) -> Json {
             if (str_of(c.copy(), "type") ?? String("select")) != "select" { continue }
             var values = List<Json>()
             for v in values_of(c.copy()) {
-                values.push(Obj.new().s("value", str_of(v.copy(), "value") ?? String()).s("name", str_of(v.copy(), "name") ?? String()).maybe("description", str_of(v, "description")).done())
+                var detail = str_of(v.copy(), "description")
+                let context = int_at(v.copy(), "max_context_tokens") ?? int_at(v.copy(), "contextWindow") ?? int_at(at(v.copy(), "_meta"), "contextWindow") ?? 0
+                if context > 0 {
+                    detail = some(if let words = detail { "{words} · {context} tokens" } else { "{context} tokens" })
+                }
+                values.push(Obj.new().s("value", str_of(v.copy(), "value") ?? String()).s("name", str_of(v, "name") ?? String()).maybe("description", detail).done())
             }
-            out.push(Obj.new().s("id", str_of(c.copy(), "id") ?? String()).s("name", str_of(c.copy(), "name") ?? String()).s("category", str_of(c.copy(), "category") ?? String()).s("value", str_of(c, "currentValue") ?? String()).j("options", Json.Array(values)).done())
+            let id = str_of(c.copy(), "id") ?? String()
+            out.push(Obj.new().s("id", id.copy()).s("name", str_of(c.copy(), "name") ?? id.copy()).s("category", str_of(c.copy(), "category") ?? id).s("value", str_of(c, "currentValue") ?? String()).j("options", Json.Array(values)).done())
         }
     }
     return Json.Array(out)
+}
+
+// A running session reports the current model, not the start value. Keep
+// its dependent choices but never call a user's override the default.
+pub fn with_defaults(live: Json, original: Json) -> Json {
+    let Json.Array(list) = live.copy() else return original.copy()
+    if list.len() == 0 { return original.copy() }
+    var out = List<Json>()
+    for row in list {
+        var current_row = row.copy()
+        let id = str_at(row.copy(), "id") ?? String()
+        if str_at(row.copy(), "category") == some(String("model")) {
+            if let Json.Array(base) = original.copy() {
+                for old in base {
+                    if str_at(old.copy(), "id") != some(id.copy()) { continue }
+                    let initial = str_at(old.copy(), "value") ?? String()
+                    if offers(live.copy(), id.copy(), initial.copy()) {
+                        if let Json.Object(m) = mut current_row { m.insert(String("value"), Json.Str(initial)) }
+                    }
+                }
+            }
+        }
+        out.push(current_row)
+    }
+    return Json.Array(out)
+}
+
+// Name the inherited choice before replacing the controls with the selected
+// model's. Its effort default can be different even when both offer "High".
+pub fn default_label(options: Json, inherited: Json) -> String {
+    let Json.Array(rows) = options else return String()
+    var model = String()
+    var effort = String()
+    for row in rows {
+        let category = str_at(row.copy(), "category") ?? String()
+        if category != "model" and category != "thought_level" { continue }
+        let id = str_at(row.copy(), "id") ?? String()
+        let value = (inherited.get(id) ?? Json.Null).as_str() ?? str_at(row.copy(), "value") ?? String()
+        for item in values_of(row) {
+            if str_at(item.copy(), "value") != some(value.copy()) { continue }
+            let label = str_at(item, "name") ?? String()
+            if category == "model" { model = label } else { effort = label }
+            break
+        }
+    }
+    if model.len() == 0 or effort.len() == 0 or model.ends_with(" {effort}") { return model }
+    return "{model} · {effort}"
+}
+
+// A removed chat override must also reset the already running ACP session.
+// Only reset keys previously picked in this chat, not unrelated session state.
+pub fn chat_config(saved: Json, inherited: Json, offered_here: Json) -> Json {
+    var config = Obj.new()
+    if let Json.Object(picks) = saved {
+        for (key, value) in picks {
+            if value != Json.Null {
+                config.m.insert(key.copy(), value.copy())
+            } else if inherited.get(key.copy()) == none {
+                if let Json.Array(options) = offered_here.copy() {
+                    for row in options {
+                        if str_at(row.copy(), "id") == some(key.copy()) {
+                            if let start_value = str_at(row, "value") { config.m.insert(key.copy(), Json.Str(start_value)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return config.done()
 }
 
 // The id of a session's config option in `category`, such as "model" or
@@ -992,7 +1114,7 @@ pub fn offered(config: Json) -> Json {
 pub fn option_in(config: Json, category: str) -> String? {
     if let Json.Array(list) = config {
         for c in list {
-            if str_of(c.copy(), "category") == some(String(category)) { return str_of(c, "id") }
+            if (str_of(c.copy(), "category") ?? str_of(c.copy(), "id")) == some(String(category)) { return str_of(c, "id") }
         }
     }
     return none
@@ -1026,6 +1148,16 @@ pub fn current(config: Json, id: String) -> String? {
 // it yet, as (id, value). Values it doesn't offer are let be.
 pub fn config_todo(config: Json, wanted: Json) -> List<(String, String)> {
     var out = List<(String, String)>()
+    // Changing model can replace every dependent option. Recompute those
+    // from the reply, even when the incoming config listed effort first.
+    if let model = option_in(config.copy(), "model") {
+        if let pick = (wanted.get(model.copy()) ?? Json.Null).as_str() {
+            if current(config.copy(), model.copy()) != some(pick.copy()) and offers(config.copy(), model.copy(), pick.copy()) {
+                out.push((model, pick))
+                return out
+            }
+        }
+    }
     if let Json.Object(m) = wanted {
         for (id, v) in m {
             let value = v.as_str() else continue

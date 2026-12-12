@@ -36,7 +36,7 @@ struct AgentEditor: View {
                 Form {
                     if let error = draft?.error { Text(error).font(Fonts.small).foregroundStyle(P.ink2) }
                     switch page {
-                    case "Brain": brain
+                    case "Brain": BrainChoices(agent: agent, profile: profile)
                     case "Permissions": permissions
                     default: identity
                     }
@@ -62,7 +62,7 @@ struct AgentEditor: View {
                             session.send(frame)
                         }
                     }
-                    .disabled(busy || draft?.changes.isEmpty != false || model.conn != .live ||
+                    .disabled(busy || (page == "Brain" && !model.brainPicker.pending.isEmpty) || draft?.changes.isEmpty != false || model.conn != .live ||
                               profile.wrappedValue.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -120,21 +120,6 @@ struct AgentEditor: View {
         }
     }
 
-    @ViewBuilder private var brain: some View {
-        Section {
-            LabeledContent("Provider", value: session.model.programTitle(agent.program))
-            ForEach(agent.options.filter { !$0.values.isEmpty }, id: \.id) { option in
-                let selected = Binding<String>(
-                    get: { profile.wrappedValue.config[option.id] ?? "" },
-                    set: { profile.wrappedValue.config[option.id] = $0.isEmpty ? nil : $0 })
-                Picker(option.name, selection: selected) {
-                    Text("Use default").tag("")
-                    ForEach(option.values.filter { !$0.value.isEmpty }, id: \.value) { Text($0.name).tag($0.value) }
-                }
-            }
-        }
-    }
-
     private var permissions: some View {
         Section("Ask before acting") {
             Picker("Ask before acting", selection: profile.permission) {
@@ -149,5 +134,212 @@ struct AgentEditor: View {
             .labelsHidden()
             .pickerStyle(.inline)
         }
+    }
+}
+
+struct BrainChoices: View {
+    @Environment(Session.self) private var session
+    @Environment(\.dismiss) private var dismiss
+    let agent: Agent
+    let profile: Binding<Agent>?
+    @State private var query = ""
+    @State private var scope: String?
+    @State private var selected = ""
+    @State private var picks: [String:String] = [:]
+    @State private var chat: String?
+    @State private var searching = false
+    private var state: BrainPickerState { session.model.brainPicker }
+    private var active: BrainProgram? { state.programs.first { $0.id == selected } }
+
+    var body: some View {
+        Group {
+            if let error = state.error { Text(error).foregroundStyle(.secondary) }
+            if !state.pending.isEmpty { ProgressView() }
+            if profile != nil {
+                Section("Agent default") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(state.programs) { brain in
+                                Button {
+                                    select(brain, config: brain.config)
+                                    preview(brain, model: nil)
+                                } label: {
+                                    Text(brain.title).padding(12)
+                                        .background(selected == brain.id ? P.thread(agent.color).opacity(0.16) : P.grouped, in: RoundedRectangle(cornerRadius: 12))
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    if let brain = active {
+                        Button {
+                            scope = brain.id
+                            query = ""
+                            searching = true
+                            preview(brain, model: nil)
+                        } label: {
+                            LabeledContent("Model", value: brain.model.map { brain.label($0, picks) } ?? "All models")
+                        }
+                        .sheet(isPresented: $searching) {
+                            NavigationStack {
+                                List { catalog }
+                                    .navigationTitle("All models")
+                                    .navigationBarTitleDisplayMode(.inline)
+                                    .toolbar { Button("Close") { searching = false } }
+                            }
+                        }
+                    }
+                }
+            } else {
+                catalog
+            }
+            if let brain = active {
+                Section {
+                    ForEach(brain.options.filter { $0.category != "model" && !$0.values.isEmpty }, id: \.id) { option in
+                        let binding = Binding(get: { brain.choice(option, picks) }, set: { value in
+                            var config = picks
+                            config[option.id] = value == brain.choice(option, [:]) ? nil : value
+                            select(brain, config: config)
+                        })
+                        if option.category == "thought_level" && option.values.count <= 5 {
+                            VStack(alignment: .leading) {
+                                Text("Effort")
+                                Picker("Effort", selection: binding) {
+                                    ForEach(option.values, id: \.value) { Text($0.name).tag($0.value) }
+                                }.pickerStyle(.segmented)
+                            }
+                        } else {
+                            Picker(option.name, selection: binding) {
+                                ForEach(option.values, id: \.value) { Text($0.name).tag($0.value) }
+                            }
+                        }
+                    }
+                }
+                if profile == nil, let chat {
+                    Button("Apply to chat") {
+                        session.send(session.model.brainRequest("conversation.move", [
+                            "conversation": JSON(chat), "program": JSON(brain.id),
+                            "config": .object(picks.mapValues { JSON($0) })]))
+                    }.disabled(!state.pending.isEmpty || session.model.conversation != chat)
+                } else if profile != nil, chat != nil {
+                    Section("This chat") {
+                        LabeledContent("Brain", value: session.model.programTitle(state.chatProgram))
+                        if state.chatProgram != selected {
+                            Toggle("Also move this chat to \(brain.title) with a summary", isOn: Binding(
+                                get: { session.model.profileDrafts[agent.id]?.moveChat ?? false },
+                                set: { session.model.profileDrafts[agent.id]?.moveChat = $0 }))
+                        }
+                    }
+                }
+            }
+        }
+        .task(id: session.model.catalogGeneration) {
+            let model = session.model
+            chat = model.selected == agent.id && model.room == nil ? model.conversation : model.conversation(of: agent.id)
+            session.send(model.brainRequest("acp.picker", ["agent":JSON(agent.id), "editor":.bool(profile != nil),
+                                                         "conversation":chat.map { JSON($0) } ?? .null]))
+        }
+        .onChange(of: state.current) { _, name in
+            guard !name.isEmpty else { return }
+            selected = profile?.wrappedValue.program ?? name
+            picks = profile?.wrappedValue.config ?? active?.config ?? [:]
+            if profile == nil, let devin = state.programs.first(where: { $0.id == "devin" && $0.model?.values.isEmpty != false }) {
+                preview(devin, model: nil)
+            } else if let brain = active, brain.options.isEmpty {
+                preview(brain, model: nil)
+            }
+        }
+        .onChange(of: state.pending) { _, pending in
+            guard pending.isEmpty, state.error == nil, state.previewing == selected,
+                  let brain = active, !brain.options.isEmpty, !state.applied else { return }
+            let valid = picks.filter { key, value in
+                brain.options.contains { $0.id == key && $0.values.contains { $0.value == value } }
+            }
+            if valid != picks { select(brain, config: valid) }
+        }
+        .onChange(of: state.applied) { _, applied in if applied && profile == nil { dismiss() } }
+    }
+
+    @ViewBuilder private var catalog: some View {
+        Section {
+            if scope != nil && profile == nil {
+                Button("All brains", systemImage: "chevron.left") { scope = nil }
+            }
+            TextField("Search brains and models", text: $query)
+                .accessibilityIdentifier("model-search")
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+        }
+        ForEach(state.programs.filter { scope == nil || scope == $0.id }) { brain in
+            let rows = brain.rows(query: query, all: scope != nil)
+            if !rows.isEmpty || query.isEmpty || brain.title.localizedCaseInsensitiveContains(query) {
+                Section {
+                    if let model = brain.model, query.isEmpty {
+                        Button("Use default · \(brain.defaultLabel.isEmpty ? brain.label(model, [:]) : brain.defaultLabel)") {
+                            select(brain, config: [:])
+                            preview(brain, model: brain.choice(model, [:]))
+                            searching = false
+                            scope = nil
+                            query = ""
+                        }
+                    }
+                    ForEach(rows, id: \.value) { row in
+                        Button {
+                            guard let option = brain.model else { return }
+                            var config = selected == brain.id ? picks : brain.config
+                            config[option.id] = row.value
+                            select(brain, config: config)
+                            preview(brain, model: row.value)
+                            searching = false
+                            scope = nil
+                            query = ""
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(row.name)
+                                    if !row.detail.isEmpty { Text(row.detail).font(Fonts.small).foregroundStyle(.secondary) }
+                                }
+                                Spacer()
+                                if selected == brain.id, let option = brain.model, brain.choice(option, picks) == row.value {
+                                    Image(systemName: "checkmark").foregroundStyle(P.thread(agent.color))
+                                }
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                } header: {
+                    HStack {
+                        Text(brain.title)
+                        Spacer()
+                        if scope == nil || brain.model == nil {
+                            Button("All models") {
+                                scope = brain.id
+                                query = ""
+                                preview(brain, model: nil)
+                            }
+                        }
+                    }.textCase(nil)
+                }
+            }
+        }
+    }
+
+    private func preview(_ brain: BrainProgram, model: String?) {
+        guard state.preview else { return }
+        let preferred = model ?? brain.model.flatMap { option in
+            (selected == brain.id ? picks : brain.config)[option.id] ?? brain.defaults[option.id]
+        }
+        session.send(session.model.brainRequest("acp.models", ["program":JSON(brain.id), "model":preferred.map { JSON($0) } ?? .null]))
+    }
+
+    private func select(_ brain: BrainProgram, config: [String:String]) {
+        let changed = selected != brain.id
+        selected = brain.id
+        picks = config
+        guard let profile else { return }
+        var value = profile.wrappedValue
+        value.program = selected
+        value.options = brain.options
+        value.config = config
+        profile.wrappedValue = value
+        session.model.profileDrafts[agent.id]?.chat = chat
+        if changed || selected == state.chatProgram { session.model.profileDrafts[agent.id]?.moveChat = false }
     }
 }
