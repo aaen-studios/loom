@@ -2241,6 +2241,36 @@ pub struct Revision {
     pub instructions: String,
 }
 
+/// A conversation's newest message, the person's or an agent's, as the core lists it
+/// beside the conversation: its words on one line (`one_line`), or a file's name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Newest {
+    pub text: String,
+    /// The person wrote it, or another agent did (`message_agent`, `from`).
+    pub person: bool,
+    /// For a message another agent sent, its id.
+    pub from: Option<String>,
+}
+
+impl Newest {
+    fn of(n: &Value) -> Option<Newest> {
+        let role = n.get("role")?.as_str()?;
+        let text = one_line(n.get("text")?.as_str()?);
+        if text.is_empty() {
+            return None;
+        }
+        Some(Newest {
+            text,
+            person: role == "person",
+            from: n
+                .get("from")
+                .and_then(Value::as_str)
+                .filter(|f| f.starts_with("a_"))
+                .map(String::from),
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Conversation {
     pub id: String,
@@ -7985,6 +8015,9 @@ pub struct Model {
     contexts: HashMap<String, ContextFill>,
     /// The next message each conversation's program suggests, where it has one.
     suggestions: HashMap<String, String>,
+    /// What each conversation's newest message says, as the core keeps it beside the
+    /// conversation (`newest`, core/cache.calx), for the sidebar (`said`).
+    newest: HashMap<String, Newest>,
     /// The suggestion the person set aside in each conversation, which stays aside
     /// until another comes.
     suggestions_aside: HashMap<String, String>,
@@ -12178,6 +12211,10 @@ impl Model {
                     .map(|c| (s(c, "id"), s(c, "suggestion")))
                     .filter(|(_, words)| !words.trim().is_empty())
                     .collect();
+                self.newest = items
+                    .iter()
+                    .filter_map(|c| Some((s(c, "id"), Newest::of(c.get("newest")?)?)))
+                    .collect();
                 self.conversations = items
                     .iter()
                     .map(|c| Conversation {
@@ -12925,6 +12962,22 @@ impl Model {
     /// When the agent last finished a run, for the thread's one-time snap.
     pub fn finished_at(&self, agent: &str) -> Option<Instant> {
         self.finished.get(agent).copied()
+    }
+
+    /// The newest message of `agent`'s chat on one line, for the sidebar under its name
+    /// while it isn't doing anything: an agent's words as they are, the person's after
+    /// "You: ", and another agent's after its name. None before anything's said.
+    pub fn said(&self, agent: &Agent) -> Option<String> {
+        let n = self.newest.get(&self.chat_of(&agent.id)?)?;
+        if !n.person {
+            return Some(n.text.clone());
+        }
+        let by = n
+            .from
+            .as_deref()
+            .and_then(|f| self.agent(f))
+            .map_or_else(|| "You".to_string(), |a| a.name.clone());
+        Some(format!("{by}: {}", n.text))
     }
 
     /// The newest text of an agent's chat, for the sidebar.
@@ -18936,6 +18989,32 @@ mod tests {
 
     fn conversations(items: Value) -> Value {
         json!({"t": "core.data", "what": "conversations", "items": items})
+    }
+
+    #[test]
+    fn the_sidebar_says_each_chats_newest_message_on_one_line() {
+        let agents = json!({"t": "core.data", "what": "agents", "items": [
+            {"id": "a_1", "name": "Casper", "color": "violet"},
+            {"id": "a_2", "name": "Redstone", "color": "red"},
+            {"id": "a_3", "name": "Hermes", "color": "blue"},
+            {"id": "a_4", "name": "Quiet", "color": "green"}
+        ]});
+        let mut m = Model::new();
+        m.take(&agents);
+        m.take(&conversations(json!([
+            {"id": "c_1", "agent": "a_1", "main": true, "last": 50,
+                "newest": {"role": "agent", "at": 50, "text": "## Done\n\nThe **PR** is up."}},
+            {"id": "c_2", "agent": "a_2", "main": true, "last": 40,
+                "newest": {"role": "person", "at": 40, "text": "Is it green?"}},
+            {"id": "c_3", "agent": "a_3", "main": true, "last": 30,
+                "newest": {"role": "person", "at": 30, "from": "a_1", "text": "Casper here"}},
+            {"id": "c_4", "agent": "a_4", "main": true, "last": 20, "newest": null}
+        ])));
+        let said = |id: &str| m.said(m.agent(id).unwrap());
+        assert_eq!(said("a_1").as_deref(), Some("Done The PR is up."));
+        assert_eq!(said("a_2").as_deref(), Some("You: Is it green?"));
+        assert_eq!(said("a_3").as_deref(), Some("Casper: Casper here"));
+        assert_eq!(said("a_4"), None, "nothing said yet");
     }
 
     /// The conversation.read marks the model has to send, as (conversation, at).
