@@ -10408,6 +10408,8 @@ ACTA_KEY=secret:ACTA_KEY",
                     .flex_col()
                     .justify_center()
                     .items_center()
+                    // The agents and + sit on the rail itself, with no box or lines round
+                    // them (#743).
                     .child(
                         div()
                             .w(px(58.))
@@ -10415,14 +10417,8 @@ ACTA_KEY=secret:ACTA_KEY",
                             .flex()
                             .flex_col()
                             .items_center()
-                            .py(px(8.))
-                            .border_1()
-                            .border_color(p.line)
-                            .shadow_sm()
-                            .rounded(px(22.))
-                            .bg(p.bg)
+                            .gap(px(10.))
                             .when(!lights, |d| d.child(self.bar_button(true, cx)))
-                            .child(div().w(px(22.)).h(px(1.)).my(px(7.)).bg(p.line))
                             .child(
                                 div()
                                     .id("rail-list")
@@ -10431,7 +10427,6 @@ ACTA_KEY=secret:ACTA_KEY",
                                     .overflow_y_scroll()
                                     .child(list),
                             )
-                            .child(div().w(px(22.)).h(px(1.)).my(px(5.)).bg(p.line))
                             .child(
                                 div()
                                     .id("rail-add")
