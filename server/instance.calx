@@ -42,6 +42,7 @@ import server.brief
 import server.calx_kit
 import server.fill as context_fill
 import server.access as access_card
+import server.devices as own_devices
 import server.cards
 import server.names as ask_ids
 import server.drafts
@@ -12621,9 +12622,11 @@ impl Instance {
             return some(tool_text("Started, as task {str_at(task, "id") ?? String()}. You'll work on it in a conversation of its own; your person can watch it there."))
         }
         if name == "list_devices" {
+            // Each with how its mouse and keys are set, and the person's other
+            // computers, which offer none now (server/devices.calx, #749).
             let devices = try i.live_devices(g.user.copy())
-            if devices.len() == 0 { return some(tool_text(String("None of your person's devices offers tools right now. A device offers them while its app runs, once your person turns them on there."))) }
-            return some(tool_text("{Json.Array(devices)}"))
+            let others = try i.unreachable_devices(g.user.copy(), devices.copy())
+            return some(tool_text(own_devices.listed(devices, others)))
         }
         if name == "use_device" {
             return try i.use_device(req, g, args)
@@ -31695,6 +31698,15 @@ impl Instance {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(access_card.TOLD)).done())
             told = merge(told, Obj.new().s("access", String(access_card.TOLD_REV)).done())
         }
+        // That its person's own computers are reached with list_devices and
+        // use_device, never its computer_* tools, and what to say when their
+        // mouse and keys can't be had (docs/accounts.md, "The mouse and keys",
+        // #749), once a session, and again to one told an older note: not a
+        // routine's run, nor a secluded agent, which reaches no devices.
+        if not private and not i.quiet_turns.contains(run_id.copy()) and str_at(told.copy(), "devices") != some(String(own_devices.TOLD_REV)) {
+            prompt.push(Obj.new().s("type", String("text")).s("text", String(own_devices.TOLD)).done())
+            told = merge(told, Obj.new().s("devices", String(own_devices.TOLD_REV)).done())
+        }
         // That `calx` is in its shell, with nothing to install (docs/agents-that-do-things.md, "Calx for
         // agents"), once a session: not a routine's run, a session of its own each
         // time, which would pay for it at every run.
@@ -33339,10 +33351,31 @@ impl Instance {
             try i.event(user, "approval.answered", Obj.new().s("call", call.copy()).b("allow", allow).b("always", false).s("by", by).done())
         }
         if not allow {
-            try i.device_done(call, String("denied"), String("Your person said no."), Json.Null)
+            // A no to the mouse and keys is to be left alone (#749).
+            let tool = if let dc = i.device_calls.find(call.copy()) { dc.tool.copy() } else { String() }
+            try i.device_done(call, String("denied"), own_devices.said_no(tool, a.title.copy()), Json.Null)
             return
         }
         try i.send_device_call(call, str_at(a.action.copy(), "device") ?? String(), str_at(a.action, "request") ?? String(), approval)
+    }
+
+    // The person's computers and phones that offer no tools now, each `{id,
+    // name, kind}`: signed in, with no app of theirs running there that offers
+    // any (`live` is live_devices'), so an agent hears that one isn't connected
+    // rather than that it can't reach it at all.
+    fn unreachable_devices(i: Instance, user: String, live: List<Json>) -> List<Json> ! Error {
+        var out = List<Json>()
+        for d in try i.store.devices(user) {
+            let kind = str_at(d.copy(), "kind") ?? String()
+            if kind != "windows" and kind != "macos" and kind != "linux" and kind != "ios" { continue }
+            let id = str_at(d.copy(), "id") ?? String()
+            var reached = false
+            for l in live {
+                if str_at(l.copy(), "id") == some(id.copy()) { reached = true }
+            }
+            if not reached { out.push(Obj.new().s("id", id).s("name", str_at(d.copy(), "name") ?? String()).s("kind", kind).done()) }
+        }
+        return out
     }
 
     // The person's devices that are connected and offer tools.
@@ -33375,10 +33408,16 @@ impl Instance {
         let key = str_at(args.copy(), "device") ?? String()
         let tool_name = str_at(args.copy(), "tool") ?? String()
         var target = Json.Null
-        for d in try i.live_devices(g.user.copy()) {
+        let live = try i.live_devices(g.user.copy())
+        for d in live.copy() {
             if str_at(d.copy(), "id") == some(key.trim()) or (str_at(d.copy(), "name") ?? String()).to_lower_root() == key.trim().to_lower_root() { target = d.copy() }
         }
-        if target == Json.Null { return some(tool_error("{key} isn't connected, or offers no tools. list_devices gives the devices that do.")) }
+        // None by that name: one of the person's that isn't connected now, or
+        // the ones that are (server/devices.calx, #749).
+        if target == Json.Null {
+            let others = try i.unreachable_devices(g.user.copy(), live.copy())
+            return some(tool_error(own_devices.not_found(key, live, others)))
+        }
         // A host goes to the device that reaches it, with the host named in
         // the request, which that device signs and runs through ssh.
         let host = if str_at(target.copy(), "kind") == some(String("host")) { str_at(target.copy(), "name") ?? String() } else { String() }
@@ -33390,7 +33429,7 @@ impl Instance {
         let mouse_and_keys = is_control(tool_name.copy())
         let mode_of = if mouse_and_keys { String(START) } else { tool_name.copy() }
         let offered = at(target.copy(), "tools").get(mode_of.copy())
-        if mouse_and_keys and offered == none { return some(tool_error("{device_name} can't lend you its mouse and keys: loom's app there doesn't drive them on its system, or is older than this server.")) }
+        if mouse_and_keys and offered == none { return some(tool_error(own_devices.no_control(device_name.copy(), str_at(target.copy(), "kind") ?? String()))) }
         let mode = (offered ?? Json.Null).as_str() ?? String("off")
         let tool_args = at(args, "args")
         if mouse_and_keys {
@@ -33406,7 +33445,7 @@ impl Instance {
         // that device, and the call goes then (server/access.calx). Where no one
         // can be asked, the agent hears where it's turned on.
         if mode != "ask" and mode != "allow" {
-            let off = if host.len() > 0 { "Commands are off on {host}. Your person can turn them on in their app's settings, under Hosts." } else { "{tool_name} is off on {device_name}. Your person can turn it on in that device's app." }
+            let off = if host.len() > 0 { "Commands are off on {host}. Your person can turn them on in their app's settings, under Hosts." } else { own_devices.off(tool_name.copy(), device_name.copy()) }
             let answers_on = if host.len() > 0 { str_at(target, "through") ?? device_name.copy() } else { device_name.copy() }
             return some(merge(access_card.needs(off, access_card.on_device(call, device, answers_on, host, tool_name)), Obj.new().s("loom_rule", String("device-tool-off")).done()))
         }
