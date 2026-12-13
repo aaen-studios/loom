@@ -3,8 +3,11 @@ import Foundation
 // The card an agent's report_loom_bug puts at the end of its reply: a bug report for
 // loom's own repository, drafted for the person to report on GitHub, edit, add to a
 // similar issue, or let go. The instance decides each answer (`bug.answer`) and moves
-// the card along in place (`message.updated`); Report on GitHub and Add to it instead
-// answer with the issue's page, which opens in the person's browser.
+// the card along in place (`message.updated`). With GitHub connected, Report on GitHub
+// (`file`) files it from loom under the person's account: `filing`, then `filed` with
+// the issue, or back to a draft with why GitHub refused it (#751). Without, Open
+// GitHub's form (`report`) and Add to it instead answer with a page, which opens in the
+// person's browser.
 
 /// The id a bug report's answer goes as, before its answer and `message/card`.
 let bugAnswer = "app.bug:"
@@ -23,8 +26,14 @@ struct LoomBugSimilar: Equatable, Sendable {
     }
 }
 
-/// A bug report as the instance keeps it on its card. `state` is `draft`, `reported`,
-/// `added`, `closed` or `never`.
+/// The issue GitHub opened for a report: its number (0 when GitHub didn't say) and page.
+struct LoomBugIssue: Equatable, Sendable {
+    var number: Int
+    var url: String
+}
+
+/// A bug report as the instance keeps it on its card. `state` is `draft`, `filing`,
+/// `filed`, `reported`, `added`, `closed` or `never`.
 struct LoomBug: Equatable, Sendable {
     var title: String
     var body: String
@@ -33,6 +42,12 @@ struct LoomBug: Equatable, Sendable {
     var place: String
     var similar: LoomBugSimilar?
     var state: String
+    /// Whether the person has GitHub connected, so Report on GitHub files it from loom.
+    var github: Bool
+    /// Why GitHub didn't file it last time, in the instance's words, or "".
+    var refused: String
+    /// The issue it was filed as, once it's `filed`.
+    var issue: LoomBugIssue?
 
     init(_ c: JSON) {
         title = c["title"].text
@@ -42,6 +57,29 @@ struct LoomBug: Equatable, Sendable {
         place = c["where"].text
         similar = LoomBugSimilar(c["similar"])
         state = c["state"].text
+        github = c["github"].bool ?? false
+        refused = c["error"].text
+        issue = c["issue"]["url"].text.isEmpty ? nil : LoomBugIssue(number: c["issue"]["number"].int ?? 0, url: c["issue"]["url"].text)
+    }
+
+    /// Whether it still shows its body and buttons: a draft, or one being filed.
+    var isOpen: Bool { state == "draft" || state == "filing" }
+
+    /// The main button's words and the answer it gives: Report on GitHub with GitHub
+    /// connected (Reporting… while it files, Try again after GitHub refused it), Open
+    /// GitHub's form without.
+    func primary(sending: Bool) -> (label: String, answer: String) {
+        if state == "filing" || (sending && github) { return ("Reporting…", "file") }
+        if !github { return ("Open GitHub's form", "report") }
+        if !refused.isEmpty { return ("Try again", "file") }
+        return ("Report on GitHub", "file")
+    }
+
+    /// Once filed: the words before the link, the link's, and the issue's page.
+    var filed: (before: String, link: String, url: String)? {
+        guard state == "filed", let issue else { return nil }
+        if issue.number > 0 { return ("Filed as", "#\(issue.number) on GitHub", issue.url) }
+        return ("Filed on", "GitHub", issue.url)
     }
 
     /// The line under its title: "Bug report for aaen-studios/loom · loom 0.7.0 · desktop
@@ -78,8 +116,8 @@ struct LoomBug: Equatable, Sendable {
 
 extension Model {
     /// The person's answer on a bug report: `keep` (Done, with `title` and `body`),
-    /// `report` (with `title` and `body` when it was edited), `similar`, `not_now` or
-    /// `never`.
+    /// `file` and `report` (with `title` and `body` when it was edited), `similar`,
+    /// `not_now` or `never`.
     func answerBug(message: String, card: String, answer: String, title: String? = nil, body: String? = nil) -> JSON {
         let key = "\(message)/\(card)"
         bugErrors[key] = nil

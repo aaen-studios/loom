@@ -42,6 +42,7 @@ import server.brief
 import server.calx_kit
 import server.fill as context_fill
 import server.access as access_card
+import server.devices as own_devices
 import server.cards
 import server.names as ask_ids
 import server.drafts
@@ -2261,6 +2262,9 @@ const DRAFT_FROM: str = "loom, saying what your person did with a draft you made
 const DRAFT_NOTE: str = "[loom: Your person sees your answer in this chat, under the draft's card. Say what matters about it in a few words, or do what it calls for. Don't send the draft again.]"
 // How long sending a draft through the person's MCP server may take.
 const DRAFT_MS: u64 = 60000
+// Where the reports of loom bugs still open are kept track of, as
+// BUG_OPEN/USER/MESSAGE/CARD, so a GitHub connected later shows on them (#751).
+const BUG_OPEN: str = "bug_open/"
 // How long the accounts a draft can go from are used before they're looked for again (LOO-529).
 const ACCOUNTS_AGAIN_MS: i64 = 86400000
 
@@ -4876,6 +4880,8 @@ impl Instance {
         try i.fold_old_answers()
         // Drafts sent, or set to send later, go when their time comes.
         for (user, message, card, when) in try i.store.drafts_due() { i.drafts_due.push(DraftDue { user: user.copy(), message: message.copy(), card: card.copy(), at: when }) }
+        // A report of a bug in loom the stop cut off while it was being filed can be tried again.
+        try i.bug_cards_restarted()
         // Views bound to shared tables are drawn again as their rows change.
         for (user, message, binds) in try i.store.view_binds() { i.view_binds.insert("{user}/{message}", binds.copy()) }
         i.pick_up_registry()
@@ -12659,9 +12665,11 @@ impl Instance {
             return some(tool_text("Started, as task {str_at(task, "id") ?? String()}. You'll work on it in a conversation of its own; your person can watch it there."))
         }
         if name == "list_devices" {
+            // Each with how its mouse and keys are set, and the person's other
+            // computers, which offer none now (server/devices.calx, #749).
             let devices = try i.live_devices(g.user.copy())
-            if devices.len() == 0 { return some(tool_text(String("None of your person's devices offers tools right now. A device offers them while its app runs, once your person turns them on there."))) }
-            return some(tool_text("{Json.Array(devices)}"))
+            let others = try i.unreachable_devices(g.user.copy(), devices.copy())
+            return some(tool_text(own_devices.listed(devices, others)))
         }
         if name == "use_device" {
             return try i.use_device(req, g, args)
@@ -13813,6 +13821,8 @@ impl Instance {
             try i.t3_called(c, d)
         } else if c.kind == "draft" {
             try i.draft_sent(c, d)
+        } else if c.kind == "bug" {
+            try i.bug_filed(c, d)
         } else if c.kind == "accounts" {
             try i.accounts_came(c, d)
         } else if c.kind.starts_with("panel.") {
@@ -24397,8 +24407,9 @@ impl Instance {
     // loom_status, recent_problems and find_loom_issues only read, each as its
     // agent's person sees things and no more: a secluded agent sees only its own.
     // report_loom_bug puts a `loom_bug` card at the end of the reply, which the
-    // person files on GitHub from their own account (bug.answer); loom never
-    // sends it anywhere itself.
+    // person files on GitHub under their own account (bug.answer): through their
+    // GitHub server, with Report on GitHub, or on GitHub's form when they have
+    // none. Nothing goes until they say so.
 
     // The kind of the device the person used last: one connected now before one
     // that isn't, the newest seen first. "" for none.
@@ -24652,13 +24663,22 @@ impl Instance {
         let (place, options) = i.where_now(g.user.copy())
         let id = try i.store.new_id("bug")
         let made = diagnose.card(id.copy(), vault.hidden(title.copy(), values.copy()), vault.hidden(body, values.copy()), i.version.copy(), place, if similar > 0 { similar } else { 0 }, vault.hidden(similar_title, values))
-        // What loom fills in on GitHub's form beside the title and the body.
-        let card = merge(made, Obj.new().j("fields", Obj.new().s("where", options).s("program", brains.title(program)).done()).done())
+        // What loom fills in on GitHub's form beside the title and the body, and
+        // whether the person has GitHub connected, to file it from here.
+        let connected = match i.github_server(g.user.copy()) {
+            some(_) => true,
+            none => false,
+        }
+        let card = diagnose.with_github(merge(made, Obj.new().j("fields", Obj.new().s("where", options).s("program", brains.title(program)).done()).done()), connected)
+        var reply = String()
         if let run = mut i.runs.find(run_id) {
             var b = new_block("card")
             b.card = card
             run.ending.push(b)
+            reply = run.message.copy()
         }
+        // Kept while it's open, so a GitHub connected or removed later shows on it.
+        if reply.len() > 0 { try i.store.set_meta("{BUG_OPEN}{g.user}/{reply}/{id}", String()) }
         i.log(g.user.copy(), g.agent.copy(), "tool", "Offered a report of a bug in loom: {title}", g.agent.copy())
         return tool_text("It's a card, {id}, at the end of your reply, and nothing has been sent. Your person reads it, edits it and files it on GitHub from their own account, or says not now. Don't ask them whether to file it, and don't file it yourself.")
     }
@@ -24695,18 +24715,21 @@ impl Instance {
     }
 
     // bug.answer, from one of the person's devices, on a `loom_bug` card: Done
-    // (`keep`) keeps their edits; Report on GitHub (`report`) gives the address of
-    // GitHub's new-issue page filled in from the card, with their edits, for the
-    // device to open; Add to it instead (`similar`) gives the similar issue's;
-    // Not now (`not_now`) closes it; and Don't ask again (`never`) closes it and
-    // turns offers off in the person's defaults. Nothing goes to GitHub from loom.
-    fn bug_answer(i: Instance, user: String, device: String, args: Json) -> Answer ! Error {
+    // (`keep`) keeps their edits; Report on GitHub (`file`) files it through
+    // their GitHub server, as them, with their edits; Open GitHub's form
+    // (`report`) gives the address of GitHub's new-issue page filled in from the
+    // card, with their edits, for the device to open; Add to it instead
+    // (`similar`) gives the similar issue's; Not now (`not_now`) closes it; and
+    // Don't ask again (`never`) closes it and turns offers off in the person's
+    // defaults. Only a draft is answered, so one being filed, or filed, isn't
+    // filed again.
+    fn bug_answer(i: mut Instance, user: String, device: String, args: Json) -> Answer ! Error {
         let message_id = str_at(args.copy(), "message") ?? String()
         let card_id = str_at(args.copy(), "card") ?? String()
         let answer = str_at(args.copy(), "answer") ?? String()
         var m = Json.Null
         var card = Json.Null
-        if let (mm, cc) = try i.bug_card(user.copy(), message_id, card_id) {
+        if let (mm, cc) = try i.bug_card(user.copy(), message_id.copy(), card_id.copy()) {
             m = mm
             card = cc
         }
@@ -24718,7 +24741,7 @@ impl Instance {
         for (_, v) in i.secret_values(user.copy()) { values.push(v.copy()) }
         var title: String? = none
         var body: String? = none
-        if answer == "keep" or answer == "report" {
+        if answer == "keep" or answer == "report" or answer == "file" {
             if let t = str_at(args.copy(), "title") { title = some(vault.hidden(t.trim().copy(), values.copy())) }
             if let b = str_at(args.copy(), "body") { body = some(vault.hidden(b.trim().copy(), values.copy())) }
             let bad = diagnose.bad_edit(title.copy(), body.copy())
@@ -24730,6 +24753,27 @@ impl Instance {
         if answer == "keep" {
             if title == none and body == none { return Answer.Refused(String("bad_request"), String("Give title or body, the report as it is now.")) }
             next = diagnose.card_now(card.copy(), "draft", title, body)
+        } else if answer == "file" {
+            let edited = diagnose.card_now(card.copy(), "draft", title.copy(), body.copy())
+            let (server, spec, grant, keyed) = i.github_server(user.copy()) else {
+                // GitHub isn't connected (any more): the card says so, and offers its form.
+                next = diagnose.with_github(edited, false)
+                try i.put_bug_card(user.copy(), m, next.copy())
+                return Answer.Value(Obj.new().j("card", next).done())
+            }
+            // `filing` before the call goes, so a second press, here or on another
+            // device, finds it answered.
+            next = diagnose.with_github(diagnose.filing(card.copy(), title, body), true)
+            let fields = at(next.copy(), "fields")
+            let filed_title = str_at(next.copy(), "title") ?? String()
+            let filed_body = diagnose.issue_body(str_at(next.copy(), "body") ?? String(), str_at(next.copy(), "version") ?? i.version.copy(), str_at(fields.copy(), "where") ?? String(), str_at(fields, "program") ?? String())
+            let tool = i.github_issue_tool(user.copy(), server.copy())
+            try i.put_bug_card(user.copy(), m, next.copy())
+            i.next_job += 1
+            i.calls_out.insert(i.next_job, OutCall { user: user.copy(), server: server.copy(), own_auth: keyed, kind: String("bug"), id: message_id.copy(), board: card_id.copy() })
+            i.call_to.send(mcpcall.Job { id: i.next_job, key: "{user}/{server}", spec: spec, grant: grant, tool: tool.copy(), arguments: diagnose.issue_args(tool, filed_title.copy(), filed_body), ms: DRAFT_MS, fresh_ms: 0 })
+            i.log(user.copy(), agent.copy(), "tool", "Filing a report of a bug in loom on GitHub through {server}: {filed_title}", device.copy())
+            return Answer.Value(Obj.new().j("card", next).done())
         } else if answer == "report" {
             next = diagnose.card_now(card.copy(), "reported", title, body)
             let fields = at(next.copy(), "fields")
@@ -24753,9 +24797,115 @@ impl Instance {
             try i.event(user.copy(), "defaults.updated", Obj.new().j("defaults", kept).s("by", device.copy()).done())
         }
         try i.put_bug_card(user.copy(), m, next.copy())
+        if str_at(next.copy(), "state") != some(String("draft")) { try i.store.delete_meta("{BUG_OPEN}{user}/{message_id}/{card_id}") }
         var value = Obj.new().j("card", next)
         if link.len() > 0 { value = value.s("link", link) }
         return Answer.Value(value.done())
+    }
+
+    // The person's GitHub server, which a report is filed through from its card
+    // (#751): one connected from Spools' GitHub entry, or named github or
+    // github-…, that the instance can call as them, with a token of their own or
+    // signed in. Its name, the server as a call takes it, their sign-in, and
+    // whether its headers carry their token; none when they have none.
+    fn github_server(i: Instance, user: String) -> (String, Json, Json, bool)? {
+        let servers = match i.store.mcp_servers(user.copy()) {
+            ok(s) => s,
+            err(_) => return none,
+        }
+        for s in servers {
+            let name = str_at(s.copy(), "name") ?? String()
+            let from = match i.catalog_of(user.copy(), s.copy()) {
+                ok(f) => f,
+                err(_) => String(),
+            }
+            if from != "github" and name != "github" and not name.starts_with("github-") { continue }
+            let (spec, grant, keyed) = i.callable_server(user.copy(), name.copy()) else continue
+            if not keyed and str_at(s, "url") != none and not oauth.signed_in(grant.copy()) { continue }
+            return some((name, spec, grant, keyed))
+        }
+        return none
+    }
+
+    // The tool the person's GitHub server `server` opens an issue with:
+    // issue_write, or create_issue for one whose last test found only that.
+    fn github_issue_tool(i: Instance, user: String, server: String) -> String {
+        var found = List<String>()
+        if let ok(t) = i.tested_of(user, server) {
+            for x in catalog.list(at(t, "tools")) { found.push(x.as_str() ?? String()) }
+        }
+        if found.contains(String(diagnose.OLD_ISSUE_TOOL)) and not found.contains(String(diagnose.ISSUE_TOOL)) { return String(diagnose.OLD_ISSUE_TOOL) }
+        return String(diagnose.ISSUE_TOOL)
+    }
+
+    // GitHub answered a report filed from its card: the card says Filed, with
+    // the issue's number and page, or goes back to how it was, with the
+    // person's edits, and why it wasn't filed.
+    fn bug_filed(i: Instance, c: OutCall, d: mcpcall.Done) ! Error {
+        var m = Json.Null
+        var card = Json.Null
+        if let (mm, cc) = try i.bug_card(c.user.copy(), c.id.copy(), c.board.copy()) {
+            m = mm
+            card = cc
+        }
+        if str_at(card.copy(), "state") != some(String("filing")) { return }
+        var why = d.error.copy()
+        if d.sign_in and not c.own_auth { why = String("GitHub needs you to sign in again.") }
+        if why.len() == 0 {
+            if let said = mcpcall.tool_failed(d.result.copy()) { why = if said.trim().len() > 0 { said } else { String("It failed.") } }
+        }
+        let agent = str_at(m.copy(), "agent") ?? String()
+        let title = str_at(card.copy(), "title") ?? String()
+        if why.len() > 0 {
+            try i.put_bug_card(c.user.copy(), m, diagnose.not_filed(card, diagnose.filing_failure(why.copy())))
+            i.log(c.user, agent, "tool", "GitHub didn't file a report of a bug in loom: {why}", String("you"))
+            return
+        }
+        var words = String()
+        if let Json.Array(content) = at(d.result.copy(), "content") {
+            for x in content { words.push_str(str_at(x, "text") ?? String()) }
+        }
+        let (number, page) = diagnose.issue_of(mcpcall.json_of(d.result.copy()), words)
+        try i.put_bug_card(c.user.copy(), m, diagnose.filed(card, number, page))
+        try i.store.delete_meta("{BUG_OPEN}{c.user}/{c.id}/{c.board}")
+        i.log(c.user, agent, "tool", "Filed a report of a bug in loom on GitHub as #{number}: {title}", String("you"))
+    }
+
+    // Each report of the person's still open says whether GitHub is connected,
+    // as it is now that a server of theirs was added, changed or removed.
+    fn bug_cards_github(i: Instance, user: String) ! Error {
+        let connected = match i.github_server(user.copy()) {
+            some(_) => true,
+            none => false,
+        }
+        let prefix = "{BUG_OPEN}{user}/"
+        for key in try i.store.meta_like(prefix.copy()) {
+            let parts = key[prefix.len()..].split("/")
+            if parts.len() != 2 { continue }
+            let (m, card) = try i.bug_card(user.copy(), parts[0].copy(), parts[1].copy()) else {
+                try i.store.delete_meta(key)
+                continue
+            }
+            let state = str_at(card.copy(), "state") ?? String()
+            if state != "draft" and state != "filing" {
+                try i.store.delete_meta(key)
+                continue
+            }
+            if bool_at(card.copy(), "github") == some(connected) { continue }
+            try i.put_bug_card(user.copy(), m, diagnose.with_github(card, connected))
+        }
+    }
+
+    // Reports a restart cut off while they were being filed go back to how
+    // they were, saying GitHub may have opened them already.
+    fn bug_cards_restarted(i: Instance) ! Error {
+        for key in try i.store.meta_like(String(BUG_OPEN)) {
+            let parts = key[BUG_OPEN.len()..].split("/")
+            if parts.len() != 3 { continue }
+            let (m, card) = try i.bug_card(parts[0].copy(), parts[1].copy(), parts[2].copy()) else continue
+            if str_at(card.copy(), "state") != some(String("filing")) { continue }
+            try i.put_bug_card(parts[0].copy(), m, diagnose.not_filed(card, String(diagnose.CUT_OFF)))
+        }
     }
 
     // Drafts whose time has come go.
@@ -29895,9 +30045,11 @@ impl Instance {
         let most = defaults.workers_of(agent.copy(), d.copy())
         let running = try i.store.workers_running(user.copy(), agent_id.copy())
         if running >= most { return (Json.Null, "{running} workers are running already, the most at once. Wait for one to report, or stop one with stop_worker.") }
-        let budget = defaults.budget_of(agent.copy(), d)
-        let used = try i.store.worker_tokens(user.copy(), agent_id.copy(), period_start(String("day"), now()))
-        if used >= budget { return (Json.Null, "Your workers used today's {budget} tokens, so no worker starts until tomorrow. Do it yourself in short steps, and tell your person, who can raise the budget in your settings.") }
+        // With no limit, the day's tokens are only counted.
+        if let budget = defaults.budget_of(agent.copy(), d) {
+            let used = try i.store.worker_tokens(user.copy(), agent_id.copy(), period_start(String("day"), now()))
+            if used >= budget { return (Json.Null, "Your workers used today's {budget} tokens, so no worker starts until tomorrow. Do it yourself in short steps, and tell your person, who can raise the budget in your settings.") }
+        }
         let id = try i.store.new_id("w")
         let place = match workers.place_of(id.copy(), place_kind, repo) {
             ok(p) => p,
@@ -30452,7 +30604,7 @@ impl Instance {
             for w in listed_now { out.push(workers.listed(w, t)) }
             let d = try i.store.defaults(user.copy())
             let used = try i.store.worker_tokens(user.copy(), agent_id.copy(), period_start(String("day"), t))
-            return Answer.Value(Obj.new().j("workers", Json.Array(out)).i("most", defaults.workers_of(agent.copy(), d.copy())).i("tokens_today", used).i("budget", defaults.budget_of(agent, d)).done())
+            return Answer.Value(Obj.new().j("workers", Json.Array(out)).i("most", defaults.workers_of(agent.copy(), d.copy())).i("tokens_today", used).j("budget", defaults.budget_json(agent, d)).done())
         }
         let id = str_at(args.copy(), "worker") ?? String()
         let task = try i.store.task(user.copy(), id.copy()) else return Answer.Refused(String("not_found"), String("There's no such worker."))
@@ -31732,6 +31884,15 @@ impl Instance {
         if not private and not i.quiet_turns.contains(run_id.copy()) and str_at(told.copy(), "access") != some(String(access_card.TOLD_REV)) {
             prompt.push(Obj.new().s("type", String("text")).s("text", String(access_card.TOLD)).done())
             told = merge(told, Obj.new().s("access", String(access_card.TOLD_REV)).done())
+        }
+        // That its person's own computers are reached with list_devices and
+        // use_device, never its computer_* tools, and what to say when their
+        // mouse and keys can't be had (docs/accounts.md, "The mouse and keys",
+        // #749), once a session, and again to one told an older note: not a
+        // routine's run, nor a secluded agent, which reaches no devices.
+        if not private and not i.quiet_turns.contains(run_id.copy()) and str_at(told.copy(), "devices") != some(String(own_devices.TOLD_REV)) {
+            prompt.push(Obj.new().s("type", String("text")).s("text", String(own_devices.TOLD)).done())
+            told = merge(told, Obj.new().s("devices", String(own_devices.TOLD_REV)).done())
         }
         // That `calx` is in its shell, with nothing to install (docs/agents-that-do-things.md, "Calx for
         // agents"), once a session: not a routine's run, a session of its own each
@@ -33377,10 +33538,31 @@ impl Instance {
             try i.event(user, "approval.answered", Obj.new().s("call", call.copy()).b("allow", allow).b("always", false).s("by", by).done())
         }
         if not allow {
-            try i.device_done(call, String("denied"), String("Your person said no."), Json.Null)
+            // A no to the mouse and keys is to be left alone (#749).
+            let tool = if let dc = i.device_calls.find(call.copy()) { dc.tool.copy() } else { String() }
+            try i.device_done(call, String("denied"), own_devices.said_no(tool, a.title.copy()), Json.Null)
             return
         }
         try i.send_device_call(call, str_at(a.action.copy(), "device") ?? String(), str_at(a.action, "request") ?? String(), approval)
+    }
+
+    // The person's computers and phones that offer no tools now, each `{id,
+    // name, kind}`: signed in, with no app of theirs running there that offers
+    // any (`live` is live_devices'), so an agent hears that one isn't connected
+    // rather than that it can't reach it at all.
+    fn unreachable_devices(i: Instance, user: String, live: List<Json>) -> List<Json> ! Error {
+        var out = List<Json>()
+        for d in try i.store.devices(user) {
+            let kind = str_at(d.copy(), "kind") ?? String()
+            if kind != "windows" and kind != "macos" and kind != "linux" and kind != "ios" { continue }
+            let id = str_at(d.copy(), "id") ?? String()
+            var reached = false
+            for l in live {
+                if str_at(l.copy(), "id") == some(id.copy()) { reached = true }
+            }
+            if not reached { out.push(Obj.new().s("id", id).s("name", str_at(d.copy(), "name") ?? String()).s("kind", kind).done()) }
+        }
+        return out
     }
 
     // The person's devices that are connected and offer tools.
@@ -33413,10 +33595,16 @@ impl Instance {
         let key = str_at(args.copy(), "device") ?? String()
         let tool_name = str_at(args.copy(), "tool") ?? String()
         var target = Json.Null
-        for d in try i.live_devices(g.user.copy()) {
+        let live = try i.live_devices(g.user.copy())
+        for d in live.copy() {
             if str_at(d.copy(), "id") == some(key.trim()) or (str_at(d.copy(), "name") ?? String()).to_lower_root() == key.trim().to_lower_root() { target = d.copy() }
         }
-        if target == Json.Null { return some(tool_error("{key} isn't connected, or offers no tools. list_devices gives the devices that do.")) }
+        // None by that name: one of the person's that isn't connected now, or
+        // the ones that are (server/devices.calx, #749).
+        if target == Json.Null {
+            let others = try i.unreachable_devices(g.user.copy(), live.copy())
+            return some(tool_error(own_devices.not_found(key, live, others)))
+        }
         // A host goes to the device that reaches it, with the host named in
         // the request, which that device signs and runs through ssh.
         let host = if str_at(target.copy(), "kind") == some(String("host")) { str_at(target.copy(), "name") ?? String() } else { String() }
@@ -33428,7 +33616,7 @@ impl Instance {
         let mouse_and_keys = is_control(tool_name.copy())
         let mode_of = if mouse_and_keys { String(START) } else { tool_name.copy() }
         let offered = at(target.copy(), "tools").get(mode_of.copy())
-        if mouse_and_keys and offered == none { return some(tool_error("{device_name} can't lend you its mouse and keys: loom's app there doesn't drive them on its system, or is older than this server.")) }
+        if mouse_and_keys and offered == none { return some(tool_error(own_devices.no_control(device_name.copy(), str_at(target.copy(), "kind") ?? String()))) }
         let mode = (offered ?? Json.Null).as_str() ?? String("off")
         let tool_args = at(args, "args")
         if mouse_and_keys {
@@ -33444,7 +33632,7 @@ impl Instance {
         // that device, and the call goes then (server/access.calx). Where no one
         // can be asked, the agent hears where it's turned on.
         if mode != "ask" and mode != "allow" {
-            let off = if host.len() > 0 { "Commands are off on {host}. Your person can turn them on in their app's settings, under Hosts." } else { "{tool_name} is off on {device_name}. Your person can turn it on in that device's app." }
+            let off = if host.len() > 0 { "Commands are off on {host}. Your person can turn them on in their app's settings, under Hosts." } else { own_devices.off(tool_name.copy(), device_name.copy()) }
             let answers_on = if host.len() > 0 { str_at(target, "through") ?? device_name.copy() } else { device_name.copy() }
             return some(merge(access_card.needs(off, access_card.on_device(call, device, answers_on, host, tool_name)), Obj.new().s("loom_rule", String("device-tool-off")).done()))
         }
@@ -34323,12 +34511,17 @@ impl Instance {
     // gone from `runs` from the start, so run.finished goes even when keeping its
     // reply or telling what waited on it fails: otherwise every app would show
     // the agent working until the instance restarted.
-    fn finish(i: mut Instance, run_id: String, ended: String, error: String?) ! Error {
+    fn finish(i: mut Instance, run_id: String, ended: String, said_error: String?) ! Error {
         // A lead's turn loom moved to a worker didn't stop: it goes on there
         // (docs/agents.md, "The lead and its workers"), so what waits behind it goes now.
         let moved = i.handed.remove(run_id.copy()) != none
-        let status = if moved and ended == "cancelled" { String("done") } else { ended.copy() }
-        _ = i.inbox_runs.remove(run_id.copy())
+        // A lead's turn with its workers' notes may say nothing, when nothing in
+        // them is new to the person: one whose program calls that an error, as
+        // Devin's does, ended well, with no run_failed card (#744).
+        let from_workers = i.inbox_runs.remove(run_id.copy()) != none
+        let quiet_after_all = turn_failed.quiet_after_all(from_workers, ended.copy(), said_error.copy() ?? String())
+        let status = if (moved and ended == "cancelled") or quiet_after_all { String("done") } else { ended.copy() }
+        let error: String? = if quiet_after_all { none } else { said_error.copy() }
         if let k = i.hand_skip.position(|x| x == run_id) { _ = i.hand_skip.remove(k) }
         if let k = i.cancelling.position(|x| x == run_id) { _ = i.cancelling.remove(k) }
         // A server its agent proposed: its card says how it stands in the kept reply.
@@ -39075,8 +39268,8 @@ impl Instance {
                 if at(args.copy(), "worker_budget") == Json.Null {
                     _ = o.m.remove(String("worker_budget"))
                 } else {
-                    let n = defaults.budget_given(at(args.copy(), "worker_budget"), defaults.WORKER_BUDGET) else return Answer.Refused(String("bad_request"), "worker_budget is tokens a day, {defaults.WORKER_BUDGET_LEAST} to {defaults.WORKER_BUDGET_MOST}, or null to follow the default.")
-                    o.m.insert(String("worker_budget"), Json.Int(n))
+                    let b = defaults.budget_given(at(args.copy(), "worker_budget")) else return Answer.Refused(String("bad_request"), "worker_budget is tokens a day, {defaults.WORKER_BUDGET_LEAST} to {defaults.WORKER_BUDGET_MOST}, \"{defaults.NO_LIMIT}\" for no limit, or null to follow the default.")
+                    o.m.insert(String("worker_budget"), b)
                 }
             }
             // Whether its program suggests the person's next message; null follows the default.
@@ -39915,6 +40108,8 @@ impl Instance {
             }
             var shown = done.copy()
             if let secret = at(done, "client_secret").as_str() { shown = merge(without(shown, "client_secret"), Obj.new().b("client_secret_set", secret.len() > 0).done()) }
+            // A GitHub server, or one no longer, shows on the reports of loom bugs still open.
+            try i.bug_cards_github(user.copy())
             return Answer.Value(Obj.new().j("server", shown).done())
         }
         if name == "mcp.delete" {
@@ -39930,7 +40125,8 @@ impl Instance {
             _ = i.connects.remove("{user}/{server_name}")
             let g = i.grant_of(user.copy(), server_name.copy())
             _ = try i.store.delete_mcp_auth(user.copy(), server_name.copy())
-            i.revoke_sign_in(user, server_name, g)
+            i.revoke_sign_in(user.copy(), server_name, g)
+            try i.bug_cards_github(user)
             return Answer.Value(empty)
         }
         if name == "mcp.sign_out" {

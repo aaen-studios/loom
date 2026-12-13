@@ -165,7 +165,7 @@ pub struct Agent {
     /// Its own workers at once and workers' tokens a day, or None where it follows
     /// the person's default.
     pub workers: Option<i64>,
-    pub worker_budget: Option<i64>,
+    pub worker_budget: Option<Budget>,
     /// Its own answer to whether its program suggests the person's next message, or
     /// None when it follows the person's default.
     pub suggest: Option<bool>,
@@ -364,10 +364,70 @@ pub struct Offer {
     pub username: String,
 }
 
-/// How many workers an agent runs at once, and its workers' tokens a day, where
-/// nothing says (server/defaults.calx).
+/// How many workers an agent runs at once where nothing says (server/defaults.calx).
 pub const WORKERS: i64 = 3;
-pub const WORKER_BUDGET: i64 = 1_000_000;
+
+/// Tokens a day: no limit, or at most so many. The instance keeps no limit as
+/// `"none"`, apart from `null` (following the default) and 0 (in a chat app's
+/// place, nothing may be spent).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Budget {
+    /// No limit, what workers have until the person sets a number.
+    #[default]
+    NoLimit,
+    Tokens(i64),
+}
+
+impl Budget {
+    /// As the instance gives it: `"none"` or a number; None for anything else.
+    pub fn of(v: &Value) -> Option<Budget> {
+        if v.as_str() == Some("none") {
+            Some(Budget::NoLimit)
+        } else {
+            v.as_i64().map(Budget::Tokens)
+        }
+    }
+
+    /// As the instance takes it.
+    pub fn json(self) -> Value {
+        match self {
+            Budget::NoLimit => json!("none"),
+            Budget::Tokens(n) => json!(n),
+        }
+    }
+
+    /// As a menu's value: "none", or the number.
+    pub fn key(self) -> String {
+        match self {
+            Budget::NoLimit => "none".into(),
+            Budget::Tokens(n) => n.to_string(),
+        }
+    }
+
+    /// From a menu's value, as `key` gives it.
+    pub fn from_key(key: &str) -> Option<Budget> {
+        if key == "none" {
+            Some(Budget::NoLimit)
+        } else {
+            key.parse().ok().map(Budget::Tokens)
+        }
+    }
+
+    /// As the app says it: No limit, None (nothing may be spent), 200k, 1M.
+    pub fn words(self) -> String {
+        match self {
+            Budget::NoLimit => "No limit".into(),
+            Budget::Tokens(n) if n <= 0 => "None".into(),
+            Budget::Tokens(n) => tokens_short(n),
+        }
+    }
+}
+
+/// What an agent's workers used today, as Daily tokens says it under its name and in
+/// its menu: "120k used today".
+pub fn used_today(n: i64) -> String {
+    format!("{} used today", tokens_short(n))
+}
 
 /// The person's agent defaults: what every agent of theirs follows where it has
 /// nothing of its own.
@@ -387,7 +447,7 @@ pub struct Defaults {
     /// In Background mode, how many workers an agent runs at once, and how many
     /// tokens its workers may use a day.
     pub workers: i64,
-    pub worker_budget: i64,
+    pub worker_budget: Budget,
     /// Whether agents' programs suggest the person's next message, off until they
     /// turn it on (docs/chat.md, "A suggested next message").
     pub suggest: bool,
@@ -441,8 +501,8 @@ impl Defaults {
             workers: d.get("workers").and_then(Value::as_i64).unwrap_or(WORKERS),
             worker_budget: d
                 .get("worker_budget")
-                .and_then(Value::as_i64)
-                .unwrap_or(WORKER_BUDGET),
+                .and_then(Budget::of)
+                .unwrap_or_default(),
             suggest: d.get("suggest").and_then(Value::as_bool).unwrap_or(false),
             report_bugs: d
                 .get("report_bugs")
@@ -7404,7 +7464,7 @@ pub fn only_handed(m: &Message, parts: &[Part]) -> bool {
 pub struct WorkerRoom {
     pub most: i64,
     pub tokens_today: i64,
-    pub budget: i64,
+    pub budget: Budget,
 }
 
 /// A worker's newest steps and what it's said, as `worker.peek` gives them.
@@ -10985,7 +11045,7 @@ impl Model {
                     WorkerRoom {
                         most: n("most"),
                         tokens_today: n("tokens_today"),
-                        budget: n("budget"),
+                        budget: v.get("budget").and_then(Budget::of).unwrap_or_default(),
                     },
                 );
             }
@@ -12026,7 +12086,7 @@ impl Model {
                         permission: s(a, "permission"),
                         busy: s(a, "busy"),
                         workers: a.get("workers").and_then(Value::as_i64),
-                        worker_budget: a.get("worker_budget").and_then(Value::as_i64),
+                        worker_budget: a.get("worker_budget").and_then(Budget::of),
                         suggest: a.get("suggest").and_then(Value::as_bool),
                         program: s(a, "acp_agent"),
                         backup: s(a, "backup"),
@@ -15425,9 +15485,9 @@ impl Model {
         )
     }
 
-    /// Sets the tokens an agent's workers may use a day, or with None, has it follow
-    /// the default.
-    pub fn set_worker_budget(&mut self, agent: &str, tokens: Option<i64>) -> Option<Value> {
+    /// Sets the tokens an agent's workers may use a day, a number or no limit, or with
+    /// None, has it follow the default.
+    pub fn set_worker_budget(&mut self, agent: &str, tokens: Option<Budget>) -> Option<Value> {
         let a = Rc::make_mut(&mut self.agents)
             .iter_mut()
             .find(|a| a.id == agent)?;
@@ -15435,7 +15495,7 @@ impl Model {
         self.workers_stale.insert(agent.to_string());
         let id = self.id("app.busy");
         Some(
-            json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "worker_budget": tokens}}),
+            json!({"t": "cmd", "id": id, "name": "agent.update", "args": {"agent": agent, "worker_budget": tokens.map(Budget::json)}}),
         )
     }
 
@@ -22392,12 +22452,54 @@ mod tests {
         let mut m = Model::new();
         m.take(&json!({"t": "event", "kind": "defaults.updated", "defaults": {"busy": "background", "workers": 5, "worker_budget": 200000}}));
         assert_eq!(m.defaults.busy, "background");
-        assert_eq!((m.defaults.workers, m.defaults.worker_budget), (5, 200000));
+        assert_eq!(
+            (m.defaults.workers, m.defaults.worker_budget),
+            (5, Budget::Tokens(200000))
+        );
+        m.take(&json!({"t": "event", "kind": "defaults.updated", "defaults": {"worker_budget": "none"}}));
+        assert_eq!(m.defaults.worker_budget, Budget::NoLimit);
         m.take(&json!({"t": "event", "kind": "defaults.updated", "defaults": {}}));
         assert_eq!(
             (m.defaults.workers, m.defaults.worker_budget),
-            (WORKERS, WORKER_BUDGET)
+            (WORKERS, Budget::NoLimit)
         );
+    }
+
+    #[test]
+    fn workers_tokens_a_day_are_no_limit_or_a_number() {
+        // No limit is its own value, apart from following the default and from 0.
+        assert_eq!(Budget::of(&json!("none")), Some(Budget::NoLimit));
+        assert_eq!(Budget::of(&json!(500000)), Some(Budget::Tokens(500000)));
+        assert_eq!(Budget::of(&Value::Null), None);
+        assert_eq!(Budget::NoLimit.json(), json!("none"));
+        for b in [Budget::NoLimit, Budget::Tokens(0), Budget::Tokens(200_000)] {
+            assert_eq!(Budget::from_key(&b.key()), Some(b));
+        }
+        assert_eq!(Budget::from_key("lots"), None);
+        assert_eq!(Budget::Tokens(0).words(), "None");
+        assert_eq!(Budget::NoLimit.words(), "No limit");
+        assert_eq!(Budget::Tokens(500_000).words(), "500k");
+        // Daily tokens says what was used today, with a limit or without.
+        assert_eq!(used_today(120_000), "120k used today");
+        assert_eq!(used_today(0), "0 used today");
+        // An agent's own no limit goes as "none", and following the default as null.
+        let mut m = Model::new();
+        m.take(&json!({"t": "core.data", "what": "agents", "items": [{"id": "a_1", "name": "Moss", "worker_budget": "none"}]}));
+        assert_eq!(
+            m.agent("a_1").map(|a| a.worker_budget),
+            Some(Some(Budget::NoLimit))
+        );
+        let f = m
+            .set_worker_budget("a_1", Some(Budget::Tokens(500_000)))
+            .unwrap();
+        assert_eq!(f["args"]["worker_budget"], json!(500000));
+        let f = m.set_worker_budget("a_1", Some(Budget::NoLimit)).unwrap();
+        assert_eq!(f["args"]["worker_budget"], json!("none"));
+        let f = m.set_worker_budget("a_1", None).unwrap();
+        assert_eq!(f["args"]["worker_budget"], Value::Null);
+        // worker.list's no limit.
+        m.take(&json!({"t": "result", "id": "app.workers:a_1", "value": {"workers": [], "most": 3, "tokens_today": 120000, "budget": "none"}}));
+        assert_eq!(m.worker_rooms["a_1"].budget, Budget::NoLimit);
     }
 
     #[test]

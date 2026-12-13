@@ -10,6 +10,12 @@ pub const START: str = "control"
 // What it does with them, each going by the one yes `control` was given.
 pub const ACTIONS: [str; 8] = ["look", "click", "move", "drag", "scroll", "type", "key", "release"]
 
+// What an agent is told of a Mac's own say over the mouse and keys (docs/accounts.md,
+// "The mouse and keys"): macOS lets loom's app drive them, and see the screen,
+// only once the person allows it there, and without that it fails quietly, so
+// the agent knows the blocker to name rather than working round it (#749).
+pub const ON_A_MAC: str = "On a Mac, macOS lets loom see the screen only once your person allows loom under Screen Recording, and use the mouse and keys only under Accessibility, both in System Settings → Privacy & Security. A picture with no other app's windows, or clicks and keys that change nothing, mean macOS hasn't: tell your person that, rather than working round it with AppleScript."
+
 /// Whether `tool` is `control` or one of its actions, which all go by the
 /// device's one `control` mode.
 pub fn is_control(tool: String) -> bool {
@@ -65,4 +71,5 @@ fn says_what_it_does_where() {
     assert(is_control(String("control")) and is_control(String("click")) and not is_control(String("screenshot")))
     assert(taking(String("Excel"), String("Desk PC")) == "Use the mouse and keys in Excel on Desk PC" and taking(String(" "), String("Desk PC")) == "Use the mouse and keys on all of Desk PC")
     assert(doing(String("key"), String("Desk PC"), Obj.new().s("key", String("ctrl+s")).done()) == "Press ctrl+s on Desk PC")
+    assert(ON_A_MAC.contains("Screen Recording") and ON_A_MAC.contains("Accessibility") and ON_A_MAC.contains("tell your person"))
 }

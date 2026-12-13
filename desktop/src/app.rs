@@ -1083,8 +1083,10 @@ pub struct Loom {
     setting_value_in: Entity<InputState>,
     /// The open program's share: tokens each person may use, and whether each month.
     share_in: Entity<InputState>,
-    /// Background mode's workers' tokens a day, for the defaults or an agent.
+    /// Background mode's workers' tokens a day, for the defaults or an agent, and
+    /// whether Limit was picked, which shows the field before a number is set.
     budget_in: Entity<InputState>,
+    budget_limit: bool,
     /// The open program's usage pool to link: its address and the secret with its key.
     pool_address_in: Entity<InputState>,
     pool_secret_in: Entity<InputState>,
@@ -2598,6 +2600,7 @@ ACTA_KEY=secret:ACTA_KEY",
             setting_value_in,
             share_in,
             budget_in,
+            budget_limit: false,
             pool_address_in,
             pool_secret_in,
             share_month: false,
@@ -8563,71 +8566,131 @@ ACTA_KEY=secret:ACTA_KEY",
         )
     }
 
-    /// Background mode's workers' tokens a day: what it is and, for an agent, what its
-    /// workers used today, and a field to set it. For `agent`, an empty field has it
-    /// follow the default; otherwise it sets the default.
-    fn budget_field(&self, key: &str, agent: Option<&model::Agent>, cx: &mut Context<Self>) -> Div {
+    /// Background mode's workers' tokens a day: No limit or Limit, side by side, and
+    /// with Limit, a field for the number and Set. For `agent`, in its Daily tokens
+    /// menu, what its workers used today is under them; picking what the default is
+    /// follows it. Otherwise it's the defaults' row, which says the limit beside Set.
+    fn budget_control(
+        &self,
+        key: &str,
+        agent: Option<&model::Agent>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let p = self.p;
         let d = &self.model.defaults;
-        let now = match agent {
-            Some(a) => a.worker_budget.unwrap_or(d.worker_budget),
-            None => d.worker_budget,
+        let (now, default) = match agent {
+            Some(a) => (a.worker_budget.unwrap_or(d.worker_budget), d.worker_budget),
+            None => (d.worker_budget, model::Budget::NoLimit),
         };
-        let mut said = tokens_short(now);
-        if let Some(room) = agent.and_then(|a| self.model.worker_rooms.get(&a.id)) {
-            said = format!("{said} · {} used today", tokens_short(room.tokens_today));
-        }
+        let limited = self.budget_limit || now != model::Budget::NoLimit;
+        let in_menu = agent.is_some();
         let agent_id = agent.map(|a| a.id.clone());
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(space::S))
-            .child(div().w(px(96.0)).child(Input::new(&self.budget_in).small()))
-            .child(
-                self.small_button(format!("{key}-set"), "Set", false)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let given = this.budget_in.read(cx).value().replace([',', ' ', '_'], "");
-                        let tokens = if given.is_empty() {
-                            None
-                        } else {
-                            match parse_tokens(&given) {
-                                Some(n) => Some(n),
-                                None => {
-                                    this.model.notices.push(
+        let no_limit = {
+            let agent_id = agent_id.clone();
+            self.segment(format!("{key}-none"), "No limit", !limited)
+                .when(in_menu, |s| s.flex_1().justify_center())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.budget_limit = false;
+                    let none = model::Budget::NoLimit;
+                    let f = match &agent_id {
+                        Some(a) => this
+                            .model
+                            .set_worker_budget(a, (none != default).then_some(none)),
+                        None => Some(
+                            this.model
+                                .put_defaults(serde_json::json!({"worker_budget": none.json()})),
+                        ),
+                    };
+                    if let Some(f) = f {
+                        this.send(f);
+                    }
+                    cx.notify();
+                }))
+        };
+        let limit = self
+            .segment(format!("{key}-limit"), "Limit", limited)
+            .when(in_menu, |s| s.flex_1().justify_center())
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.budget_limit = true;
+                this.budget_in.update(cx, |s, cx| s.focus(window, cx));
+                cx.notify();
+            }));
+        let said = match (agent, now) {
+            (Some(a), _) => Some(model::used_today(
+                self.model
+                    .worker_rooms
+                    .get(&a.id)
+                    .map_or(0, |r| r.tokens_today),
+            )),
+            (None, model::Budget::Tokens(_)) => Some(now.words()),
+            (None, model::Budget::NoLimit) => None,
+        };
+        let caption = |words: String| {
+            div()
+                .text_size(px(size::SMALL))
+                .text_color(p.ink_3)
+                .child(words)
+        };
+        let field = limited.then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(space::S))
+                .child(div().w(px(96.0)).child(Input::new(&self.budget_in).small()))
+                .child(
+                    self.small_button(format!("{key}-set"), "Set", false)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let given =
+                                this.budget_in.read(cx).value().replace([',', ' ', '_'], "");
+                            let Some(n) = parse_tokens(&given) else {
+                                this.model.notices.push(
                                     "Give the tokens a day as a number, such as 500000 or 500k."
                                         .into(),
                                 );
-                                    cx.notify();
-                                    return;
-                                }
+                                cx.notify();
+                                return;
+                            };
+                            let tokens = model::Budget::Tokens(n);
+                            let f = match &agent_id {
+                                Some(a) => this.model.set_worker_budget(a, Some(tokens)),
+                                None => Some(this.model.put_defaults(
+                                    serde_json::json!({"worker_budget": tokens.json()}),
+                                )),
+                            };
+                            if let Some(f) = f {
+                                this.send(f);
                             }
-                        };
-                        let f = match (&agent_id, tokens) {
-                            (Some(a), t) => this.model.set_worker_budget(a, t),
-                            (None, Some(t)) => Some(
-                                this.model
-                                    .put_defaults(serde_json::json!({"worker_budget": t})),
-                            ),
-                            (None, None) => None,
-                        };
-                        if let Some(f) = f {
-                            this.send(f);
-                        }
-                        if agent_id.is_some() {
-                            this.edit_pop = None;
-                        }
-                        this.budget_in
-                            .update(cx, |s, cx| s.set_value("", window, cx));
-                        cx.notify();
-                    })),
-            )
-            .child(
-                div()
-                    .text_size(px(size::SMALL))
-                    .text_color(p.ink_3)
-                    .child(said),
-            )
+                            if agent_id.is_some() {
+                                this.edit_pop = None;
+                            }
+                            this.budget_limit = false;
+                            this.budget_in
+                                .update(cx, |s, cx| s.set_value("", window, cx));
+                            cx.notify();
+                        })),
+                )
+        });
+        let segments = self.segments(vec![no_limit, limit]);
+        if in_menu {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(space::S))
+                .child(segments)
+                .when_some(field, |d, f| d.child(f))
+                .when_some(said, |d, s| d.child(caption(s)))
+        } else {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .gap(px(space::S))
+                .when_some(field, |d, f| d.child(f))
+                .when_some(said, |d, s| d.child(caption(s)))
+                .child(segments)
+        }
     }
 
     /// The agent asking for the person in its browser, above the composer while
@@ -10367,7 +10430,9 @@ ACTA_KEY=secret:ACTA_KEY",
             .items_center()
             .gap(px(5.0))
             .py(px(space::XS));
-        for (n, sec) in self.model.rail_parts().iter().enumerate() {
+        let parts = self.model.rail_parts();
+        let any = parts.iter().any(|sec| !sec.items.is_empty());
+        for (n, sec) in parts.iter().enumerate() {
             if n > 0 {
                 let line = div().w(px(space::L)).h(px(1.0)).bg(p.line_strong);
                 // The line over a folder's threads is where the folder is taken to drag.
@@ -10426,8 +10491,10 @@ ACTA_KEY=secret:ACTA_KEY",
                     .w_full()
                     .flex()
                     .flex_col()
-                    .justify_center()
                     .items_center()
+                    // The agents and + sit on the rail itself, with no box round them,
+                    // from its top, under the server and settings, + right after the last
+                    // of them under a short line, as each part has (#743).
                     .child(
                         div()
                             .w(px(58.))
@@ -10435,14 +10502,7 @@ ACTA_KEY=secret:ACTA_KEY",
                             .flex()
                             .flex_col()
                             .items_center()
-                            .py(px(8.))
-                            .border_1()
-                            .border_color(p.line)
-                            .shadow_sm()
-                            .rounded(px(22.))
-                            .bg(p.bg)
-                            .when(!lights, |d| d.child(self.bar_button(true, cx)))
-                            .child(div().w(px(22.)).h(px(1.)).my(px(7.)).bg(p.line))
+                            .when(!lights, |d| d.child(self.bar_button(true, cx).mb(px(10.))))
                             .child(
                                 div()
                                     .id("rail-list")
@@ -10451,7 +10511,17 @@ ACTA_KEY=secret:ACTA_KEY",
                                     .overflow_y_scroll()
                                     .child(list),
                             )
-                            .child(div().w(px(22.)).h(px(1.)).my(px(5.)).bg(p.line))
+                            .when(any, |d| {
+                                d.child(
+                                    div()
+                                        .w(px(space::L))
+                                        .h(px(1.0))
+                                        .mt(px(space::XS))
+                                        .mb(px(space::XS + 1.))
+                                        .flex_none()
+                                        .bg(p.line_strong),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("rail-add")
@@ -10459,6 +10529,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                     .aria_label("New")
                                     .cursor_pointer()
                                     .size(px(RAIL_ROW))
+                                    .flex_none()
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -22792,7 +22863,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     "Workers' tokens a day",
                     None,
                     Some(
-                        self.budget_field("default-budget", None, cx)
+                        self.budget_control("default-budget", None, cx)
                             .into_any_element(),
                     ),
                 )
@@ -33670,22 +33741,6 @@ fn parse_tokens(s: &str) -> Option<i64> {
     };
     let v = num.trim().parse::<f64>().ok()? * times;
     (v.is_finite() && v > 0.0).then(|| v.round() as i64)
-}
-
-/// A number of tokens, short: 41k, 1.2M.
-fn tokens_short(n: i64) -> String {
-    if n >= 1_000_000 {
-        let m = n as f64 / 1_000_000.0;
-        if (m - m.round()).abs() < 0.05 {
-            format!("{}M", m.round() as i64)
-        } else {
-            format!("{m:.1}M")
-        }
-    } else if n >= 1_000 {
-        format!("{}k", n / 1_000)
-    } else {
-        n.to_string()
-    }
 }
 
 /// How long a worker has run, short: 48 s, 2 min, 1 h 5 min.

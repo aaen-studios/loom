@@ -29,7 +29,8 @@ Never report a security problem in an issue. Report it privately, as [SECURITY.m
 
 An agent that's fairly sure it hit a bug in loom itself checks whether it's reported already, looks at loom's version, your devices, its own setup and your recent failures, and offers a report on a card at the end of its reply:
 
-- **Report on GitHub** opens GitHub's new-issue page in your browser with the report filled in. You file it from your own GitHub account, so nothing is sent until you do.
+- **Report on GitHub** files it on GitHub under your own account, without leaving the chat, once you've connected GitHub in Spools. The card then says "Filed as #742 on GitHub", with a link to the issue. If GitHub refuses it, the card says why and keeps your edits, and **Try again** files it again. Nothing is sent until you click it.
+- Without GitHub connected, the card says so, with **Connect**, and **Open GitHub's form** opens GitHub's new-issue page in your browser with the report filled in, for you to file there.
 - **Edit** lets you change the title and the report first. **Done** keeps your changes.
 - **Add to it instead**, when the agent found an issue like it, opens that issue, to add what you saw there.
 - **Not now** closes the card.

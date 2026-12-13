@@ -799,6 +799,14 @@ impl Store {
             try s.db.execute_script(String("UPDATE defaults SET json = json_set(json, '$.busy', 'steer') WHERE json_extract(json, '$.busy') = 'queue';"))
             try s.set_meta("busy_steers", String("1"))
         }
+        // Workers' tokens a day have no limit by default since #745 (docs/agents.md, "Limits").
+        // Defaults kept before then say 1,000,000 only because it was the default, which
+        // every change to them kept, so they move to no limit once. Any other number stays,
+        // and so does every agent's own, which is kept only when the person sets one.
+        if try s.meta("budget_unlimited") == none {
+            try s.db.execute_script(String("UPDATE defaults SET json = json_set(json, '$.worker_budget', 'none') WHERE json_extract(json, '$.worker_budget') = 1000000;"))
+            try s.set_meta("budget_unlimited", String("1"))
+        }
         try s.db.execute_script(String("CREATE INDEX IF NOT EXISTS proposals_by_message ON proposals (user, message) WHERE message != '';"))
         // What prune_rows looks for, by age.
         try s.db.execute_script(String("CREATE INDEX IF NOT EXISTS runs_by_at ON runs (at); CREATE INDEX IF NOT EXISTS sent_by_at ON sent (at); CREATE INDEX IF NOT EXISTS usage_by_at ON usage (at);"))
@@ -4625,6 +4633,30 @@ fn old_runs_get_the_routine_columns_and_the_status_reads_routine_runs_only() {
     assert(s.routine_runs_since(String("u_1"), 2, 10)! == [(5, String("failed"), String("rt_1"))])
     assert(s.routine_runs_since(String("u_1"), 0, 1)!.len() == 1)
     s.close()!
+    fs.remove_dir_all(dir)!
+}
+
+@test
+fn old_defaults_lose_the_old_daily_budget_once_and_keep_any_other() {
+    let dir = fs.temp_dir()!
+    let path = "{dir}/loom.db"
+    let s = Store.open(path.copy(), PasswordHasher { memory_kib: 64, iterations: 1, parallelism: 1 })!
+    let a = s.add_user(String("a"), String("password1"), "owner")!
+    let b = s.add_user(String("b"), String("password1"), "member")!
+    // As kept before: every change to the defaults kept 1,000,000 with it.
+    _ = s.db.execute(String("INSERT INTO defaults (user, json, revision, by, at) VALUES (?, ?, 1, 'd_1', 1)"), [t(a.id.copy()), t(#"{"busy":"background","worker_budget":1000000}"#)])!
+    _ = s.db.execute(String("INSERT INTO defaults (user, json, revision, by, at) VALUES (?, ?, 1, 'd_1', 1)"), [t(b.id.copy()), t(#"{"busy":"background","worker_budget":250000}"#)])!
+    s.delete_meta(String("budget_unlimited"))!
+    s.close()!
+    let again = Store.open(path.copy(), PasswordHasher { memory_kib: 64, iterations: 1, parallelism: 1 })!
+    assert(str_at(again.defaults(a.id.copy())!, "worker_budget") == some(String("none")))
+    assert(int_at(again.defaults(b.id.copy())!, "worker_budget") == some(250000i64))
+    // Only once: 1,000,000 set after it stays.
+    _ = again.put_defaults(a.id.copy(), Obj.new().i("worker_budget", 1000000).done(), String("d_1"))!
+    again.close()!
+    let third = Store.open(path, PasswordHasher { memory_kib: 64, iterations: 1, parallelism: 1 })!
+    assert(int_at(third.defaults(a.id.copy())!, "worker_budget") == some(1000000i64))
+    third.close()!
     fs.remove_dir_all(dir)!
 }
 

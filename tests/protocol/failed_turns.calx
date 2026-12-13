@@ -84,6 +84,13 @@ fn before(i: Instance) -> String ! Error {
     let twice = try app.cmd("q_5", "run.retry", Obj.new().s("message", str_at(first, "id") ?? String()).done())
     try check(str_at(at(twice, "error"), "code") == some(String("not_now")), "a card tried again already isn't tried twice")
 
+    // --- A model that says nothing to the person's message failed (#744) ---
+    let empty = try say(mut app, home.copy(), "m_4e", "/fail The model ended its turn without a response. Send a message to continue.")
+    let empty_card = failed_card(empty.copy())
+    try check(str_at(empty, "status") == some(String("failed")) and str_at(empty_card.copy(), "title") == some(String("The model ended its turn without a response. Send a message to continue.")), "a turn answering the person that ends without a response still fails, with the card")
+    try check("{at(empty_card, "actions")}" == #"["retry","switch","new"]"#, "with Try again, since there's a message to send again")
+    _ = try app.until("event", "run.finished")
+
     // --- The program stops; the model declines; a turn hits its limit ---
     let crashed = try say(mut app, home.copy(), "m_5", "first\n/crash")
     let crash_card = failed_card(crashed)

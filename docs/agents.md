@@ -88,6 +88,7 @@ In loom 0.6.1, an agent can be an assistant that's never busy (LOO-512). Backgro
 
 - **Only short notes.** A worker reports when it's done, stuck or needs a decision (`report`, with `done`, `stuck` or `ask` and up to 2,000 characters, and files it made). A worker that ends without one reports its last reply, cut to the same length. Nothing else it does reaches the lead, so the lead's context stays small.
 - **The notes go to the lead's inbox**, and the lead gets them as one prompt, `[loom: From your workers: …]`: at once when it's idle, or after its turn when it's answering. Notes go after 2.5 s with no newer one, or 10 s after the first, and all that came during one turn go together, so several finished workers make one message to the person. A message from the person stops that turn quietly, with no "you were stopped" note, and its notes go back to the inbox for the next.
+- **Nothing new, nothing said.** The lead says nothing when the notes hold nothing the person needs to hear, as when it has already told them what a worker found (#744). That turn ends well and leaves nothing in the chat: no failed-turn card, and no failed turn in recent problems, even where its program calls a turn with no words an error, as Devin's does ("The model ended its turn without a response"). A turn answering the person's message that ends so still fails, as any does.
 - **The lead decides what it can**, tells the person in plain words, and asks them with a card only for a real choice. A worker's question the lead can't answer becomes that card in the chat, and the answer goes back to the worker (`tell_worker`).
 - **The lead can look and steer**: `list_workers` gives each one's job, state and time, `read_worker` its newest steps on request, `tell_worker` sends it a message, and `stop_worker` stops it.
 
@@ -100,7 +101,7 @@ In loom 0.6.1, an agent can be an assistant that's never busy (LOO-512). Backgro
 ### Limits
 
 - **At most 3 workers at once** for an agent, which the person can set from 1 to 5. A `start_worker` past it is refused, saying so, and the lead waits or stops one.
-- **A daily budget** of tokens across an agent's workers, 1,000,000 until the person sets another (10,000 to 1,000,000,000), counted from the start of the day in UTC. Past it, no worker starts until the next day, and the lead says so. A member's workers count toward what the owner shares with them, as their turns do.
+- **A daily budget** of tokens across an agent's workers, if the person sets one: No limit until they pick Limit and give a number from 10,000 to 1,000,000,000, for the agent or in the defaults, counted from the start of the day in UTC. Past it, no worker starts until the next day, and the lead says so. With no limit, the day's tokens are still counted and shown. A member's workers count toward what the owner shares with them, as their turns do.
 - **Workers follow the lead's permission mode and the person's rules.** A risky action still comes to the person as a card, in the lead's chat, naming the worker.
 
 ### What the person sees

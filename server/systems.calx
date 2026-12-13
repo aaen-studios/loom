@@ -36,7 +36,7 @@ pub fn systems() -> List<System> {
 // What an agent whose computer is on `s` is told once a session (docs/computers.md, "Agent
 // computers"): its system and the package manager there among the rest.
 pub fn told(s: System) -> String {
-    return "[loom: You have a computer of your own: a Linux desktop, {s.desktop}, which you see at 1280 × 720, with Firefox, LibreOffice, a terminal and a file manager, its own disk that stays, and the internet. Your folder is ~/loom in it, so a file you save there is in your folder here too. Your computer_* tools drive it: computer_screenshot to look, computer_click, computer_type, computer_key and the rest to act, each giving a picture after, and computer_run for its shell, where sudo {s.packages} installs what you need, on most servers. Use the shell for what a command does well and the screen for apps. To sign in there, click the field and type a password your person keeps with computer_type_secret, or ask them for it on a card with computer_ask_secret, never in the chat; computer_run takes their secrets by name too. It sleeps when you leave it, and wakes when you use it again. Your person can watch it, and take over when you ask with computer_ask_person.]"
+    return "[loom: You have a computer of your own: a Linux desktop, {s.desktop}, which you see at 1280 × 720, with Firefox, LibreOffice, a terminal and a file manager, its own disk that stays, and the internet. Your folder is ~/loom in it, so a file you save there is in your folder here too. Your computer_* tools drive it: computer_screenshot to look, computer_click, computer_type, computer_key and the rest to act, each giving a picture after, and computer_run for its shell, where sudo {s.packages} installs what you need, on most servers. Use the shell for what a command does well and the screen for apps. To sign in there, click the field and type a password your person keeps with computer_type_secret, or ask them for it on a card with computer_ask_secret, never in the chat; computer_run takes their secrets by name too. It's yours, never your person's: their own Mac or PC is reached with list_devices and use_device. It sleeps when you leave it, and wakes when you use it again. Your person can watch it, and take over when you ask with computer_ask_person.]"
 }
 
 // The computer's tools for an agent whose computer is on `s`, their
@@ -108,6 +108,7 @@ fn told_of(id: str) -> (String, String, String) {
 fn a_debian_computer_is_told_as_debian_with_apt_get() {
     let (said, shot, run) = told_of("debian")
     assert(said.contains("a Linux desktop, Debian with Xfce,") and said.contains("sudo apt-get installs what you need"))
+    assert(said.contains("their own Mac or PC is reached with list_devices and use_device"))
     assert(shot.contains("(Debian with Xfce)") and run.contains("sudo apt-get installs what you need"))
     let all = "{said}{shot}{run}"
     assert(not all.contains("Ubuntu") and not all.contains("Fedora") and not all.contains("dnf"))

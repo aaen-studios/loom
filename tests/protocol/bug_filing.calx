@@ -1,0 +1,180 @@
+module tests.protocol.bug_filing
+
+// A report of a bug in loom filed from its card (docs/agents-that-do-things.md,
+// "Diagnosis and bug reports"; #751). Without GitHub connected the card says so,
+// and Report on GitHub (`file`) files nothing. Once the person has a GitHub
+// server (the fake MCP server's issue_write, which writes what it got to a
+// file), the open card says it's connected. Report on GitHub then files it
+// through that server, as the person, with their edits and the bug form's
+// fields: the card is `filing` at once, a second press while it files is
+// refused, and the card ends `filed` with the issue's number and page, after
+// which it isn't filed again. One GitHub refuses goes back to a draft with
+// the edits kept and why, and files on Try again. Removing the server says on
+// the open card that GitHub isn't connected.
+//
+//     calx tests/protocol/bug_filing.calx
+import std.fs
+import std.json.{Json, parse}
+import std.process.{exit}
+import shared.obj.{Obj, at, bool_at, int_at, str_at}
+import shared.client.{Session}
+import tests.kit.{Instance, calx, check}
+
+fn reply_in(app: mut Session, conversation: String) -> Json ! Error {
+    loop {
+        let created = try app.until("event", "message.created")
+        let m = at(created, "message")
+        if str_at(m.copy(), "role") == some(String("agent")) and str_at(m.copy(), "conversation") == some(conversation.copy()) { return m }
+    }
+}
+
+fn say(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
+    try app.send(Obj.new().s("t", String("send")).s("cid", String(cid)).s("conversation", conversation.copy()).s("text", text).done())
+    return try reply_in(mut app, conversation)
+}
+
+// The loom_bug card a reply ends with, or null.
+fn bug_in(message: Json) -> Json {
+    var found = Json.Null
+    if let Json.Array(blocks) = at(message, "blocks") {
+        for b in blocks {
+            let c = at(b, "card")
+            if str_at(c.copy(), "type") == some(String("loom_bug")) { found = c }
+        }
+    }
+    return found
+}
+
+// The card `id` once a message.updated has its `key` at `value`, from the
+// frames from `mark` on, or those still to come.
+fn updated(app: mut Session, mark: usize, id: String, key: str, value: Json) -> Json ! Error {
+    var k = mark
+    loop {
+        while k < app.frames.len() {
+            let f = app.frames[k].copy()
+            k += 1
+            if str_at(f.copy(), "kind") != some(String("message.updated")) { continue }
+            let c = bug_in(at(f, "message"))
+            if str_at(c.copy(), "id") == some(id.copy()) and at(c.copy(), key) == value { return c }
+        }
+        _ = try app.until("event", "message.updated", 120000)
+    }
+}
+
+fn state_is(c: Json, state: str) -> bool {
+    return str_at(c, "state") == some(String(state))
+}
+
+fn answer(app: mut Session, q: str, message: String, card: String, what: str, extra: own Obj) -> Json ! Error {
+    return try app.cmd(q, "bug.answer", extra.s("message", message).s("card", card).s("answer", String(what)).done())
+}
+
+fn code_of(r: Json) -> String {
+    return str_at(at(r, "error"), "code") ?? String()
+}
+
+fn report(title: str, body: str) -> String {
+    return "/mcp report_loom_bug {Obj.new().s("title", String(title)).s("body", String(body)).done()}"
+}
+
+// What the fake GitHub was given, a call a line.
+fn filed_lines(path: String) -> List<Json> {
+    let text = match fs.read_text(path) {
+        ok(some(t)) => t,
+        _ => String(),
+    }
+    var out = List<Json>()
+    for l in text.lines() {
+        if l.trim().len() == 0 { continue }
+        if let ok(j) = parse(l.copy()) { out.push(j) }
+    }
+    return out
+}
+
+fn run(i: Instance, issues: String) ! Error {
+    var app = try Session.connect(i.base.copy(), i.token.copy(), 0)
+    let made = try app.cmd("q_1", "agent.create", Obj.new().s("name", String("Main")).s("acp_agent", String("fake")).s("instructions", String("Test.")).done())
+    let agent = str_at(at(at(made, "value"), "agent"), "id") ?? String()
+    let chat = str_at(at(try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent).done()), "value"), "conversation") ?? String()
+
+    // --- GitHub not connected ---
+    let first = try say(mut app, chat.copy(), "m_1", report("Sidebar jumps to the top after a reply", "After an agent replies, the sidebar scrolls to the top.\n\n## Steps\nScroll down, send a message.\n\n## Expected\nIt stays where it was."))
+    let message = str_at(first.copy(), "id") ?? String()
+    let card = bug_in(first)
+    let id = str_at(card.copy(), "id") ?? String()
+    try check(state_is(card.copy(), "draft") and bool_at(card, "github") == some(false), "without GitHub connected, the card says so")
+    let unfiled = at(try answer(mut app, "q_3", message.copy(), id.copy(), "file", Obj.new()), "value")
+    try check(state_is(at(unfiled.copy(), "card"), "draft") and bool_at(at(unfiled.copy(), "card"), "github") == some(false) and at(unfiled, "link") == Json.Null, "and Report on GitHub files nothing, leaving GitHub's form")
+    try check(filed_lines(issues.copy()).len() == 0, "nothing reached GitHub")
+
+    // --- GitHub connected: the open card says so ---
+    var mark = app.frames.len()
+    let server = try fs.absolute(String("tests/fake_mcp/main.calx"))
+    let spec = Obj.new().s("name", String("github")).s("command", calx()).j("args", Json.Array([Json.Str(server)])).j("env", Obj.new().s("FAKE_ISSUES", issues.copy()).done()).done()
+    try check(at(try app.cmd("q_4", "mcp.put", spec.copy()), "ok") == Json.Bool(true), "the person connects GitHub")
+    _ = try updated(mut app, mark, id.copy(), "github", Json.Bool(true))
+    try check(true, "and the open card says it's connected")
+
+    // --- Filed, once ---
+    mark = app.frames.len()
+    let edited = Obj.new().s("title", String("Sidebar jumps to the top (slow)")).s("body", String("After an agent replies, the sidebar scrolls to the top.\n\n## Steps\nScroll down, send a message.\n\n## Expected\nIt stays where it was."))
+    let going = at(at(try answer(mut app, "q_5", message.copy(), id.copy(), "file", edited), "value"), "card")
+    try check(state_is(going.copy(), "filing") and str_at(going, "title") == some(String("Sidebar jumps to the top (slow)")), "Report on GitHub files it at once, with the edits")
+    let twice = try answer(mut app, "q_6", message.copy(), id.copy(), "file", Obj.new())
+    try check(code_of(twice.copy()) == "not_now" and (str_at(at(twice, "error"), "message") ?? String()).contains("being filed"), "a second press while it files is refused")
+    try check(code_of(try answer(mut app, "q_7", message.copy(), id.copy(), "not_now", Obj.new())) == "not_now", "and so is Not now")
+    let done = try updated(mut app, mark, id.copy(), "state", Json.Str(String("filed")))
+    try check(int_at(at(done.copy(), "issue"), "number") == some(742) and str_at(at(done, "issue"), "url") == some(String("https://github.com/aaen-studios/loom/issues/742")), "the card says Filed, with the issue's number and page")
+    let lines = filed_lines(issues.copy())
+    try check(lines.len() == 1, "GitHub got it once")
+    let sent = lines[0].copy()
+    try check(str_at(sent.copy(), "method") == some(String("create")) and str_at(sent.copy(), "owner") == some(String("aaen-studios")) and str_at(sent.copy(), "repo") == some(String("loom")), "as a new issue on aaen-studios/loom")
+    let body = str_at(sent.copy(), "body") ?? String()
+    try check(str_at(sent.copy(), "title") == some(String("Sidebar jumps to the top (slow)")) and body.contains("### What happened\n\nAfter an agent replies") and body.contains("### How to make it happen\n\nScroll down") and body.contains("### loom version\n\n") and "{at(sent, "labels")}" == "[\"bug\"]", "with the person's title and the bug form's fields")
+    let again = try answer(mut app, "q_8", message.copy(), id.copy(), "file", Obj.new())
+    try check(code_of(again) == "not_now" and filed_lines(issues.copy()).len() == 1, "a filed card isn't filed again")
+
+    // --- GitHub refuses it: the edits are kept, and Try again files it ---
+    let second = try say(mut app, chat.copy(), "m_2", report("Routines: a paused one still runs", "It ran while paused."))
+    let message_2 = str_at(second.copy(), "id") ?? String()
+    let card_2 = bug_in(second)
+    let id_2 = str_at(card_2.copy(), "id") ?? String()
+    try check(bool_at(card_2, "github") == some(true), "a new card knows GitHub is connected")
+    mark = app.frames.len()
+    let refused_edit = Obj.new().s("title", String("Routines: refuse a paused one")).s("body", String("It ran while paused. Edited."))
+    _ = try answer(mut app, "q_9", message_2.copy(), id_2.copy(), "file", refused_edit)
+    let back = try updated(mut app, mark, id_2.copy(), "state", Json.Str(String("draft")))
+    try check(str_at(back.copy(), "error") == some(String("GitHub refused it: your token can't open issues on aaen-studios/loom. Your edits are kept.")), "GitHub's refusal shows on the card, in plain words")
+    try check(str_at(back.copy(), "title") == some(String("Routines: refuse a paused one")) and str_at(back, "body") == some(String("It ran while paused. Edited.")), "with the edits kept")
+    try check(filed_lines(issues.copy()).len() == 1, "and nothing filed")
+    mark = app.frames.len()
+    _ = try answer(mut app, "q_10", message_2.copy(), id_2.copy(), "file", Obj.new().s("title", String("Routines: a paused one still runs")))
+    let filed_2 = try updated(mut app, mark, id_2.copy(), "state", Json.Str(String("filed")))
+    try check(int_at(at(filed_2.copy(), "issue"), "number") == some(743) and at(filed_2, "error") == Json.Null, "Try again files it")
+    let after = filed_lines(issues.copy())
+    try check(after.len() == 2 and str_at(after[1].copy(), "body") != none and (str_at(after[1].copy(), "body") ?? String()).contains("It ran while paused. Edited."), "with the body as edited before")
+
+    // --- GitHub removed: the open card says so ---
+    let third = try say(mut app, chat.copy(), "m_3", report("Show all doesn't fold back", "It stays open."))
+    let id_3 = str_at(bug_in(third), "id") ?? String()
+    mark = app.frames.len()
+    try check(at(try app.cmd("q_11", "mcp.delete", Obj.new().s("name", String("github")).done()), "ok") == Json.Bool(true), "the person removes GitHub")
+    _ = try updated(mut app, mark, id_3, "github", Json.Bool(false))
+    try check(true, "and the open card says it isn't connected")
+    app.close()
+}
+
+fn main() ! Error {
+    let inst = try Instance.start()
+    let issues = "{inst.data}/issues.jsonl"
+    let failure: String? = match run(inst.copy(), issues) {
+        ok => none,
+        err(e) => some("{e}"),
+    }
+    inst.stop()
+    if let f = failure {
+        eprintln("\n{f}")
+        exit(1)
+    }
+    println("\nbug_filing: all good")
+}
