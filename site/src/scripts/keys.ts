@@ -230,6 +230,8 @@ type Chats = {
 	panel: (page: string, agent?: string) => void;
 	savedApp: () => void;
 	pause: () => void;
+	/** Ctrl+B: opens the rail into the sidebar, or collapses the sidebar to the rail. */
+	bar: () => void;
 };
 
 export function keysIn(app: HTMLElement, chat: Chats) {
@@ -332,11 +334,7 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 				else if (title === 'Search every chat') search('all');
 				else if (title === 'Find in the chat') search('current');
 				else if (title === 'Pinned messages') app.querySelector<HTMLButtonElement>('[data-pins]')?.click();
-				else if (title === 'Show or hide the sidebar') {
-					const button = app.querySelector<HTMLButtonElement>('[data-bar]')!;
-					if (button.getClientRects().length) button.click();
-					else app.querySelector<HTMLButtonElement>('[data-head-bar]')?.click();
-				}
+				else if (title === 'Show or hide the sidebar') chat.bar();
 				else if (title === 'Dark theme' || title === 'Light theme' || title === 'Theme as the system has it') {
 					const mode = title === 'Dark theme' ? 'dark' : title === 'Light theme' ? 'light' : 'system';
 					document.querySelector<HTMLButtonElement>(`[data-theme-pick="${mode}"]`)?.click();
@@ -557,6 +555,8 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 	};
 	swIn.addEventListener('input', draw);
 	ksIn.addEventListener('input', drawKeys);
+	// Search at the open sidebar's top opens the switcher, as Ctrl+K does (app.rs, whole_sidebar).
+	app.querySelector<HTMLButtonElement>('[data-side-search]')?.addEventListener('click', () => show(sw, sw.hidden === true));
 	for (const pop of [sw, ks]) {
 		pop.addEventListener('pointerdown', (e) => {
 			if (e.target === pop) show(pop, false);
@@ -570,10 +570,14 @@ export function keysIn(app: HTMLElement, chat: Chats) {
 			return;
 		}
 		const held = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
-		if (held && ['k', '/', ','].includes(key) && app.matches(':hover, :focus-within')) {
+		if (held && ['k', '/', ',', 'b'].includes(key) && app.matches(':hover, :focus-within')) {
 			e.preventDefault();
 			if (key === ',') {
 				settings();
+				return;
+			}
+			if (key === 'b') {
+				chat.bar();
 				return;
 			}
 			const pop = key === 'k' ? sw : ks;

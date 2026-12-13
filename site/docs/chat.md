@@ -4,15 +4,15 @@ Each agent has one chat that never ends. Choose an agent in the sidebar to talk 
 
 ## The sidebar
 
-On desktop, pick an agent on the rail at the left. The button above the agents opens the full sidebar. In a narrow window it floats over the chat until you choose a conversation, click outside or press Esc. The name over the chat opens the agent's menu. To change the model, effort or permissions, use the controls above the message box.
+On desktop, pick an agent on the rail at the left. Click the rail's right edge, or press Ctrl+B (⌘B on a Mac), to open the full sidebar. Drag its edge to make it wider or narrower; drag it on past its narrowest, or press Ctrl+B again, to collapse it. In a narrow window it floats over the chat until you choose a conversation, click outside or press Esc. The magnifier at its top opens the quick switcher, as Ctrl+K (⌘K) does, and settings, **+** and your server are at its foot. The name over the chat opens the agent's menu. To change the model, effort or permissions, use the controls above the message box.
 
 The sidebar lists, from the top:
 
 - **Pinned agents**, as tiles. **Pin to top** is in the agent's menu.
 - **Waiting on you**, while an agent waits on a question or a permission, with what it asks under its name. It goes back to its place once you've answered. A pinned agent keeps its tile instead.
-- **Your agents and group chats** ([Group chats](#group-chats)) in one list, in your order, a line each, with what an agent is on after its name while it works. Drag one to put it somewhere else: a line shows where it will go. Tiles drag among the tiles.
+- **Your agents and group chats** ([Group chats](#group-chats)) in one list, in your order. Under an agent's name is what it's on while it works, or else the newest message in its chat. Drag one to put it somewhere else: a line shows where it will go. Tiles drag among the tiles.
 - **Folders** you make, in the list: **New folder** in the **+ New** menu, or **Move to folder** in an agent's menu. Click a folder's name to open or shut it, and right-click it to rename or delete it. Drag an agent or a group chat onto a folder's name to put it in, or out of the folder to take it out. Deleting a folder keeps what was in it.
-- **New**, the plus above the list or at the foot of the rail: a new group chat, agent or folder. Right-clicking the empty space or a folder's name opens the same.
+- **New**, the + at the foot of the sidebar or the rail: a new group chat, agent or folder. Right-clicking the empty space or a folder's name opens the same.
 - **Hidden**, at the bottom and shut until you open it: agents you hid with **Hide** in their menu. **Show** brings one back.
 
 Your order, folders and hidden agents are kept on the server, so every device shows the same. On the iPhone, long-press an agent or a group chat and drag it to move it, or let go for Move to folder and Hide; long-press a folder's name to rename or delete it.

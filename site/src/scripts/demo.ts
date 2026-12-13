@@ -1514,7 +1514,7 @@ export function play(app: HTMLElement) {
 		if (!plus.hidden && !plus.contains(on) && !plusBtn.contains(on) && !subs.some((s) => s.contains(on))) openPlus(false);
 	});
 
-	// A row says what its agent is on after its name; a pinned agent's tile, under the pointer.
+	// A row says what its agent is on under its name; a pinned agent's tile, under the pointer.
 	const preview = (agent: string, text: string, mood: Mood) => {
 		const row = app.querySelector<HTMLElement>(`[data-agent="${agent}"]`);
 		const p = row?.querySelector<HTMLElement>('.agent-preview');
@@ -1522,6 +1522,27 @@ export function play(app: HTMLElement) {
 		if (row?.classList.contains('tile')) row.title = text ? `${displayName(agent)} · ${text}` : displayName(agent);
 		threadOf(row?.querySelector('svg[data-thread]') ?? null)?.set(mood);
 	};
+	// While it's on nothing, a row says its chat's newest message on one line instead: the
+	// agent's words as they are, the person's after "You: " (app.rs, agent_row; model.rs, said).
+	// It keeps up as each chat goes, a reply's words as they're written.
+	const newestIn = (list: HTMLElement) => {
+		const row = [...list.querySelectorAll<HTMLElement>(':scope > [data-msg]:not(.unsent)')].filter((r) => !r.hidden).at(-1);
+		const words = row ? wordsOf(row) : '';
+		return !row || !words ? '' : row.classList.contains('reply') ? words : `You: ${words}`;
+	};
+	const sayNewest = () => {
+		for (const [to, list] of Object.entries(lists)) {
+			if (to === 'flat') continue;
+			const agent = to === 'juniper' ? 'Juniper' : to === 'moss' ? 'Moss' : to;
+			const said = app.querySelector<HTMLElement>(`.side .agent[data-agent="${agent}"] .agent-said`);
+			if (said) said.textContent = newestIn(list);
+		}
+	};
+	let saying = 0;
+	new MutationObserver(() => {
+		if (!saying) saying = requestAnimationFrame(() => { saying = 0; sayNewest(); });
+	}).observe(chatPane, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+	sayNewest();
 
 	// A row drags to a new place in the list, or into the folder over its name, as in the app
 	// (app.rs, droppable): it fades where it was, and a line in the accent shows where it lands.
@@ -1593,11 +1614,15 @@ export function play(app: HTMLElement) {
 		untarget();
 	});
 
-	// The sidebar: collapsed by its control, and a rail anyway in a narrow window. With no room
-	// for the rail, as on a phone, the header's control opens it whole over the chat, and a row
-	// that opens a chat, its own control, the shade over the chat or Esc closes it again.
-	const bar = app.querySelector<HTMLButtonElement>('[data-bar]')!;
+	// The sidebar: a rail to start with, as the app's is, and a rail anyway in a narrow window.
+	// The rail's edge opens it, as Ctrl+B does (app.rs, rail_edge), and the open sidebar's edge
+	// drags it wider or narrower, past halfway from its least width to the rail collapsing it,
+	// to open again as wide as it was (bar_edge, bar_dragger). In a narrow window it opens over
+	// the chat, and with no room for the rail, as on a phone, the header's control opens it
+	// there; a row that opens a chat, the shade over the chat or Esc closes it again.
 	const headBar = app.querySelector<HTMLButtonElement>('[data-head-bar]')!;
+	const railEdge = app.querySelector<HTMLButtonElement>('[data-rail-edge]')!;
+	const barEdge = app.querySelector<HTMLElement>('[data-bar-edge]')!;
 	const narrow = matchMedia('(max-width: 1189px)');
 	const phone = matchMedia('(max-width: 560px)');
 	let collapsed = true;
@@ -1605,12 +1630,18 @@ export function play(app: HTMLElement) {
 	const rail = () => {
 		const railed = !overChat && (collapsed || narrow.matches);
 		app.classList.toggle('railed', railed);
-		bar.setAttribute('aria-label', railed ? 'Open the sidebar' : 'Collapse the sidebar');
 	};
 	const drawer = (on: boolean) => {
 		overChat = on && narrow.matches;
 		app.classList.toggle('drawer', overChat);
 		headBar.setAttribute('aria-expanded', String(overChat));
+		rail();
+	};
+	/** Ctrl+B: the rail opens, the open sidebar collapses (rail.rs, Sidebar::toggle). */
+	const toggleBar = () => {
+		if (overChat) return drawer(false);
+		collapsed = !app.classList.contains('railed');
+		if (!collapsed && narrow.matches) return drawer(true);
 		rail();
 	};
 	headBar.addEventListener('click', () => drawer(true));
@@ -1619,12 +1650,45 @@ export function play(app: HTMLElement) {
 		row.addEventListener('click', () => drawer(false));
 	}
 	phone.addEventListener('change', () => drawer(false));
-	bar.addEventListener('click', () => {
-		if (overChat) return drawer(false);
-		collapsed = !app.classList.contains('railed');
-		if (!collapsed && narrow.matches) return drawer(true);
-		rail();
+	railEdge.addEventListener('click', toggleBar);
+	// Its least and most (rail.rs, BAR_LEAST, BAR_MOST), the chat keeping 420 (CHAT_LEAST).
+	const BAR_LEAST = 200;
+	const RAIL = parseFloat(getComputedStyle(app).getPropertyValue('--layout-rail')) || 96;
+	barEdge.addEventListener('dblclick', () => app.style.removeProperty('--side-w'));
+	barEdge.addEventListener('pointerdown', (e) => {
+		if (e.button !== 0) return;
+		e.preventDefault();
+		const from = e.clientX;
+		const start = side.getBoundingClientRect().width / scale;
+		const most = Math.max(BAR_LEAST, Math.min(420, app.getBoundingClientRect().width / scale - 420));
+		barEdge.setPointerCapture(e.pointerId);
+		app.classList.add('resizing');
+		const move = (m: PointerEvent) => {
+			const to = start + (m.clientX - from) / scale;
+			if (to < (BAR_LEAST + RAIL) / 2) {
+				done();
+				app.style.setProperty('--side-w', `${start}px`);
+				collapsed = true;
+				rail();
+				return;
+			}
+			app.style.setProperty('--side-w', `${Math.min(most, Math.max(BAR_LEAST, to))}px`);
+		};
+		const done = () => {
+			app.classList.remove('resizing');
+			barEdge.removeEventListener('pointermove', move);
+			barEdge.removeEventListener('pointerup', done);
+			barEdge.removeEventListener('pointercancel', done);
+		};
+		barEdge.addEventListener('pointermove', move);
+		barEdge.addEventListener('pointerup', done);
+		barEdge.addEventListener('pointercancel', done);
 	});
+	// What the rail's edge and search say under the pointer, with the keys this computer has.
+	if (document.documentElement.dataset.os === 'mac') {
+		railEdge.title = 'Open sidebar  ⌘B';
+		app.querySelector<HTMLElement>('[data-side-search]')!.title = 'Search  ⌘K';
+	}
 	narrow.addEventListener('change', () => drawer(false));
 	rail();
 
@@ -2608,6 +2672,7 @@ export function play(app: HTMLElement) {
 			arrangeDraft();
 		},
 		pause: () => { if (playing) still(); },
+		bar: toggleBar,
 		open: (row) => {
 			panel.hidden = true;
 			if (desk.classList.contains('focus')) focusDesk(false);

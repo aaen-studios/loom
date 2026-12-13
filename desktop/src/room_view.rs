@@ -237,7 +237,9 @@ impl Loom {
             .flex()
             .items_center()
             .gap(px(space::M))
-            .px(px(space::M))
+            // Its weave's middle where the rail's is, as an agent's row has its thread.
+            .pl(px(SIDE_MARK_LEFT))
+            .pr(px(space::M))
             .py(px(space::S))
             .rounded(px(radius::ROW))
             .cursor_pointer()
@@ -253,7 +255,7 @@ impl Loom {
                     this.open_ctx(e.position, Ctx::Room(menu_id.clone()), cx);
                 }),
             )
-            .child(self.room_mark(r, 26.0, 14.0))
+            .child(side_mark(self.room_mark(r, 26.0, 14.0)))
             .child(
                 div()
                     .flex_1()

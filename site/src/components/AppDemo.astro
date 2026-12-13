@@ -6,8 +6,9 @@
 // the line over the reply says so, under the email Biscuit drafted there earlier; and Moss's, where a T3 thread runs to done. Another agent's
 // thread with Juniper opens from its row. Its sizes, colours and words are the app's
 // (desktop/src/app.rs, design/tokens.toml); the script that plays it is src/scripts/demo.ts. The
-// card's pill, the context ring, the pins, a message's bar and its reactions, the paperclip and the sidebar's
-// control open what they open in the app, and the composer's main button, while the composer is
+// card's pill, the context ring, the pins, a message's bar and its reactions, the paperclip, the rail's
+// edge and the sidebar's search open what they open in the app, dragging the open sidebar's edge
+// past halfway to the rail collapses it, and the composer's main button, while the composer is
 // empty, starts live mode in the chat's place.
 import qrcode from 'qrcode-generator';
 import { brains } from '../lib/registry.mjs';
@@ -22,14 +23,17 @@ import fiveK from '../weft/5k.json';
 import booking from '../weft/form-card.json';
 import Knot from './Knot.astro';
 
-const agents = [
+// Under each name in the sidebar, its chat's newest message on one line (app.rs, agent_row;
+// model.rs, said): demo.ts keeps Juniper's and Moss's as their chats go, and Otto's chat isn't
+// in the demo, so its line is here.
+const agents: { name: string; color: string; pinned?: boolean; on?: boolean; folder?: string; private?: boolean; for: string; said?: string }[] = [
 	{ name: 'Biscuit', color: 'apricot', pinned: true, for: 'Mail' },
 	{ name: 'Pip', color: 'lavender', pinned: true, for: "The flat's chores" },
 	// Open.
 	{ name: 'Juniper', color: 'sky', on: true, for: 'Plans, running and the week' },
 	{ name: 'Moss', color: 'mint', for: 'Code' },
 	// Secluded: cut off from what the other agents share, with a lock after its name (docs/agents.md, "Secluded agents").
-	{ name: 'Otto', color: 'coral', folder: 'Private', private: true, for: 'Bank and taxes' },
+	{ name: 'Otto', color: 'coral', folder: 'Private', private: true, for: 'Bank and taxes', said: 'You: Is the council tax paid?' },
 ];
 const pinned = agents.filter((a) => a.pinned);
 const rest = agents.filter((a) => !a.pinned && !a.folder);
@@ -192,7 +196,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 <template id="demo-new-row">
 	<button type="button" class="agent">
 		<svg data-thread width="26" height="22" />
-		<span class="agent-text"><span class="agent-name"></span></span>
+		<span class="agent-text"><span class="agent-line"><span class="agent-name"></span></span><span class="agent-preview"></span><span class="agent-said"></span></span>
 	</button>
 </template>
 <div class="app railed" data-demo role="region" aria-label="loom's desktop app, with an agent at work">
@@ -204,14 +208,10 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		<footer><span></span><button type="button" data-model-apply>Apply to chat</button></footer>
 	</div>
 	<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+	<!-- The sidebar, open or the rail it collapses to, on its own ground from the window's top:
+	     the agents scroll up under the title bar, which fades them out; at its foot settings, +
+	     and the server (app.rs, whole_sidebar, rail). -->
 	<aside class="side">
-		<div class="side-top">
-			<span class="side-tools">
-				<button type="button" class="icon-btn small bar" data-bar aria-label="Collapse the sidebar">
-					<svg class="i" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18"></path></svg>
-				</button>
-			</span>
-		</div>
 		<div class="list">
 			<div class="pins">
 				{
@@ -242,9 +242,12 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 							<div class:list={['agent', { on: a.on }]} data-agent={a.name} data-for={a.for}>
 								<svg data-thread data-color={a.color} data-loop={a.name} width="26" height="22" />
 								<span class="agent-text">
-									<span class="agent-name">{a.name}</span>
-									{a.private && <svg class="i lock" viewBox="0 0 24 24" aria-label="Secluded"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>}
+									<span class="agent-line">
+										<span class="agent-name">{a.name}</span>
+										{a.private && <svg class="i lock" viewBox="0 0 24 24" aria-label="Secluded"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>}
+									</span>
 									<span class="agent-preview" />
+									<span class="agent-said">{a.said}</span>
 								</span>
 								{a.private && <span class="rail-lock" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></span>}
 							</div>
@@ -261,29 +264,46 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 					<div class="agent" data-agent={a.name} data-for={a.for} data-folder>
 						<svg data-thread data-color={a.color} data-loop={a.name} width="26" height="22" />
 						<span class="agent-text">
-							<span class="agent-name">{a.name}</span>
-							{a.private && <svg class="i lock" viewBox="0 0 24 24" aria-label="Secluded"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>}
+							<span class="agent-line">
+								<span class="agent-name">{a.name}</span>
+								{a.private && <svg class="i lock" viewBox="0 0 24 24" aria-label="Secluded"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>}
+							</span>
 							<span class="agent-preview" />
+							<span class="agent-said">{a.said}</span>
 						</span>
 						{a.private && <span class="rail-lock" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></span>}
 					</div>
 				))
 			}
-			<button type="button" class="new-row" data-new-agent aria-label="New agent">
-				<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"></path></svg>
-				<span>New</span>
-			</button>
 		</div>
+		<!-- The foot: open, a line, then settings with + at its end, under search, then the server
+		     by its name and how it is; on the rail, from the bottom up, the server, settings, a
+		     short line and + (app.rs, whole_sidebar, rail). -->
 		<div class="side-foot">
-			<button type="button" class="server" data-panel="server" aria-label="This computer">
-				<svg data-yarn="This computer" width="32" height="32"></svg>
+			<span class="foot-line" aria-hidden="true"></span>
+			<span class="foot-tools">
+				<span class="gear-slot">
+					<button type="button" class="icon-btn gear" data-panel="settings" aria-label="Settings">
+						<svg class="i" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
+					</button>
+				</span>
+				<button type="button" class="add" data-new-agent aria-label="New">
+					<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"></path></svg>
+				</button>
+			</span>
+			<button type="button" class="server" data-panel="server" aria-label="This computer · Connected">
+				<span class="yarn"><svg data-yarn="This computer" width="34" height="34"></svg></span>
 				<span class="server-text">
 					<span class="server-name">This computer</span>
 					<span class="server-state">Connected</span>
 				</span>
 			</button>
-			<button type="button" class="icon-btn gear" data-panel="settings" aria-label="Settings">
-				<svg class="i" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
+		</div>
+		<!-- The title bar's part over it, which the agents pass under, fading out: open, search at
+		     its end, which opens the quick switcher as Ctrl+K does. -->
+		<div class="side-top">
+			<button type="button" class="side-search" data-side-search aria-label="Search" title="Search  Ctrl+K">
+				<svg class="i" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
 			</button>
 		</div>
 	</aside>
@@ -550,6 +570,11 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	<div class="shade" data-shade aria-hidden="true"></div>
 
 	<div class="main">
+		<!-- The sidebar's edge, over the chat's: the rail's opens the sidebar, as Ctrl+B does
+		     (app.rs, rail_edge), and the open sidebar's drags it wider or narrower, past halfway
+		     to the rail collapsing it (bar_edge, bar_dragger). -->
+		<button type="button" class="rail-edge" data-rail-edge aria-label="Open sidebar" title="Open sidebar  Ctrl+B"><span></span></button>
+		<div class="bar-edge" data-bar-edge aria-hidden="true"><span></span></div>
 		<div class="titlebar">
 			<!-- In a narrow window it gives way as the app's does (model/header.rs, demo.ts). -->
 			<div class="header" data-header>
@@ -1469,55 +1494,72 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		padding: 0;
 	}
 
-	/* The sidebar, and the rail it collapses to, its width easing between the two. */
+	/* The sidebar, and the rail it collapses to, its width easing between the two: on its own
+	   ground from the window's top, its edge a line (app.rs, whole_sidebar, rail). Its agents
+	   start under the title bar and scroll up under it, which fades them out. Its width is the
+	   one its edge was dragged to (demo.ts). */
 	.side {
+		position: relative;
 		display: flex;
 		flex-direction: column;
-		width: var(--layout-sidebar);
+		width: var(--side-w, var(--layout-sidebar));
 		flex: none;
 		overflow: hidden;
-		background: var(--bg);
+		background: var(--side);
+		border-right: 1px solid var(--line);
 		transition: width 0.22s cubic-bezier(0.2, 0.7, 0.3, 1);
 	}
+	.app.resizing .side {
+		transition: none;
+	}
+	/* The title bar's part over it (app.rs, under_fade): its ground solid behind what's in the
+	   title bar, then fading out to the title bar's foot; open, search at its end, under +. */
 	.side-top {
+		position: absolute;
+		z-index: 2;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: var(--layout-titlebar);
 		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		height: 56px;
-		padding: 0 12px 0 16px;
-		flex: none;
+		align-items: flex-start;
+		justify-content: flex-end;
+		padding: 4px 12px 0 8px;
+		background: linear-gradient(var(--side) 48px, transparent var(--layout-titlebar));
 	}
-	.side-tools {
-		display: flex;
-		gap: 2px;
+	.side-search {
+		display: grid;
+		place-items: center;
+		width: 40px;
+		height: 40px;
+		border-radius: 50%;
+		color: var(--ink-2);
+		cursor: pointer;
+		transition: background-color 0.12s;
 	}
-	.app:not(.railed) .side-top, .app:not(.railed) .list {
-		margin-inline: 10px;
-		background: var(--bg);
-		border: 1px solid var(--line);
+	.side-search:hover {
+		background: var(--hover);
 	}
-	.app:not(.railed) .side-top { border-bottom: 0; border-radius: 23px 23px 0 0; }
-	.app:not(.railed) .list { border-top: 0; border-radius: 0 0 23px 23px; margin-bottom: 14px; }
+	.side-search .i {
+		width: 19px;
+		height: 19px;
+	}
 	.icon-btn.small {
 		width: var(--control-icon-small);
 		height: var(--control-icon-small);
 	}
-	.bar {
-		color: var(--ink-3);
-		cursor: pointer;
-	}
-	.bar:hover {
-		color: var(--ink);
-	}
-	/* One column the sidebar's width: a long status after a name cuts off with an
-	   ellipsis instead of widening the list and pushing the tiles right. */
+	/* One column the sidebar's width, from under the title bar: a long line under a name cuts
+	   off with an ellipsis instead of widening the list and pushing the tiles right. */
 	.list {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		align-content: start;
 		gap: 2px;
 		flex: 1;
-		padding: 12px 8px 0;
+		min-height: 0;
+		overflow: hidden auto;
+		scrollbar-width: none;
+		padding: 72px 18px 8px;
 	}
 	button.agent { border:0; background:transparent; font:inherit; text-align:left; cursor:pointer; }
 	.agent {
@@ -1532,10 +1574,26 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.agent:hover {
 		background: var(--hover);
 	}
+	/* The open agent's row, lit in its colour (app.rs, agent_row). */
 	.agent.on {
-		background: var(--active);
+		background: color-mix(in srgb, var(--tint) 13%, var(--bg));
 	}
-	/* An agent's thread, 10 tall, or 22 in its shape; a group chat's weave keeps its own 26 by 14. */
+	/* An agent's row: its thread, 37 across, with its middle where the rail's is, 48 from the
+	   sidebar's edge, past the list's 18 (app.rs, agent_row, SIDE_MARK_LEFT), then its name, and
+	   under it what it's on, or else its chat's newest message (SIDE_ROW). A group chat's row
+	   keeps its weave, 26 by 14, in a slot as wide as a thread, and its name alone
+	   (room_view.rs, room_row, side_mark). */
+	.agent:not(.room) {
+		height: 54px;
+		padding: 0 12px 0 11.5px;
+		border-radius: 14px;
+	}
+	.agent.room {
+		padding-left: 11.5px;
+	}
+	.agent.room .weave {
+		margin: 0 5.5px;
+	}
 	.agent svg {
 		flex: none;
 	}
@@ -1544,15 +1602,20 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		height: 10px;
 	}
 	.agent svg[data-loop] {
-		height: 22px;
+		width: 37px;
+		height: 37px;
 	}
-	/* One line whatever the agent is doing, as in the app: what it's on sits quietly
-	   after its name, so a row never changes height. */
 	.agent-text {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		flex: 1;
+		min-width: 0;
+	}
+	.agent-line {
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		flex: 1;
 		min-width: 0;
 	}
 	.agent-name {
@@ -1579,8 +1642,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	.app.railed .rail-lock {
 		position: absolute;
-		right: 1px;
-		bottom: 1px;
+		right: 3px;
+		bottom: 3px;
 		width: 15px;
 		height: 15px;
 		border-radius: 50%;
@@ -1596,16 +1659,20 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		width: 10px;
 		height: 10px;
 	}
-	.agent-preview {
+	/* What it's on, or else what was said last, on one line under the name. */
+	.agent-preview,
+	.agent-said {
 		min-width: 0;
-		max-width: 55%;
-		font-size: var(--size-caption);
+		font-size: var(--size-small);
 		color: var(--ink-3);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.agent-preview:empty {
+	.agent-preview:empty,
+	.agent-said:empty,
+	.agent-preview:not(:empty) ~ .agent-said,
+	.tile-name :is(.agent-preview, .agent-said) {
 		display: none;
 	}
 	/* A group's head (app.rs, group_head): its name, small and quiet, with a chevron when it
@@ -1630,32 +1697,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	/* The thin line between the tiles and the list (app.rs, side_line). */
 	.side-line {
 		height: 1px;
-		margin: 4px 8px 6px;
+		margin: 4px 8px 10px;
 		background: var(--line);
-	}
-	.new-row {
-		cursor: pointer;
-		font: inherit;
-		border: none;
-		background: none;
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		padding: 8px 12px;
-		border-radius: var(--radius-row);
-		color: var(--ink-3);
-		transition:
-			background-color 0.12s,
-			color 0.12s;
-	}
-	.new-row:hover {
-		background: var(--hover);
-		color: var(--ink);
-	}
-	.new-row .i {
-		width: 26px;
-		height: 14px;
-		flex: none;
 	}
 	/* A row dragged to a new place (app.rs, droppable): it fades where it was, lifted beside
 	   the pointer, and a line in the accent shows where it lands; over a folder's name, it goes
@@ -1718,7 +1761,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		background: none;
 	}
 	.app.in-moss .agent[data-agent='Moss'] {
-		background: var(--active);
+		background: color-mix(in srgb, var(--tint) 13%, var(--bg));
 	}
 	.pins-at[hidden] {
 		display: none;
@@ -1790,6 +1833,110 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		width: 10px;
 		height: 10px;
 	}
+	/* The foot, open: a line, then settings where the rail has them with + at the end, under
+	   search, then the server, its yarn where the rail has it, its name and how it is (app.rs,
+	   whole_sidebar, server_row). */
+	.side-foot {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		flex: none;
+		padding: 4px 12px 12px 23px;
+	}
+	.foot-line {
+		height: 1px;
+		margin: 4px 0;
+		flex: none;
+		background: var(--line-strong);
+	}
+	.foot-tools {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+	.gear-slot {
+		display: flex;
+		justify-content: center;
+		width: 50px;
+		flex: none;
+	}
+	.gear {
+		width: 40px;
+		height: 40px;
+		flex: none;
+		color: var(--ink-3);
+		cursor: pointer;
+	}
+	.gear:hover {
+		color: var(--ink);
+	}
+	.gear .i {
+		width: 20px;
+		height: 20px;
+	}
+	/* + : what to make (app.rs, add_button), its middle under search's. */
+	.add {
+		display: grid;
+		place-items: center;
+		width: 50px;
+		height: 50px;
+		flex: none;
+		margin-right: -5px;
+		border-radius: 50%;
+		color: var(--ink-2);
+		cursor: pointer;
+		transition: background-color 0.12s;
+	}
+	.add:hover {
+		background: var(--hover);
+	}
+	.add .i {
+		width: 22px;
+		height: 22px;
+	}
+	.server {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		padding: 5px 12px 5px 5px;
+		border-radius: 999px;
+		color: var(--ink);
+		text-align: left;
+		cursor: pointer;
+		transition: background-color 0.12s;
+	}
+	.server:hover {
+		background: var(--hover);
+	}
+	.yarn {
+		display: grid;
+		place-items: center;
+		width: 40px;
+		height: 40px;
+		flex: none;
+	}
+	.yarn svg {
+		width: 34px;
+		height: 34px;
+	}
+	.server-text {
+		display: grid;
+		min-width: 0;
+		white-space: nowrap;
+	}
+	.server-name,
+	.server-state {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.server-name {
+		font-size: var(--size-small);
+	}
+	.server-state {
+		font-size: var(--size-caption);
+		color: var(--ink-3);
+	}
 	/* The pinned agents over the rest: tiles three across, the row centred and a fourth on a
 	   centred row of its own, each with its thread drawn large in its shape and its name under it. */
 	.pins {
@@ -1838,106 +1985,29 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.tile.on .tile-name {
 		color: var(--ink);
 	}
-	.side-foot {
-		order: -1;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 4px;
-		padding: 8px;
-		flex: none;
-	}
-	.server {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		flex: 1;
-		min-width: 0;
-		height: var(--control-server);
-		padding: 0 8px;
-		border-radius: var(--radius-row);
-		transition: background-color 0.12s;
-	}
-	.server:hover {
-		background: var(--hover);
-	}
-	.server svg {
-		width: 32px;
-		height: 32px;
-		flex: none;
-	}
-	.server-text {
-		display: grid;
-		line-height: 1.45;
-		white-space: nowrap;
-	}
-	.server-name {
-		font-size: var(--size-small);
-		font-weight: var(--weight-medium);
-	}
-	.server-state {
-		font-size: var(--size-caption);
-		color: var(--ink-3);
-	}
-	.gear {
-		width: var(--control-icon-large);
-		height: var(--control-icon-large);
-		flex: none;
-		color: var(--ink-3);
-	}
-	.gear .i {
-		width: 19px;
-		height: 19px;
-	}
 
-	.side .gear, .side .server { cursor: pointer; }
-	.side .server { color: var(--ink); text-align: left; }
-	.side .gear { width: 32px; height: 32px; }
-	/* The active server and settings stay put as the roster folds. */
+	/* The rail, 96 wide: the agents in a column 64 wide from under the title bar, each a tile 50
+	   across with its thread 37 across, a short line between each part; at its foot, from the
+	   bottom up, the server, settings, a short line and + (app.rs, rail, RAIL_ROW, RAIL_MARK). */
 	.app.railed .side {
 		width: var(--layout-rail);
-		background: var(--bg);
-		border: none;
-		align-items: center;
 	}
-	/* On the rail the agents and + sit on the rail itself, with no box round them, from
-	   its top, under the server and settings (app.rs, rail). */
-	.app.railed .side-top {
-		justify-content: center;
-		height: auto;
-		padding: 0;
-		margin-bottom: 10px;
-		width: 58px;
+	/* The rail's column has its middle 48 from the sidebar's edge, as the app's (RAIL_CENTRE)
+	   and the open sidebar's marks have it, with the edge's line past it. */
+	.app.railed :is(.list, .side-foot) {
+		margin-left: calc(var(--layout-rail) / 2 - 32px);
 	}
-	.side-top .bar .i { width: 19px; height: 19px; }
-	.app.railed .new-row { padding:8px; }
-	.app.railed .new-row .i { width:18px; height:18px; }
-	.app.railed :is(.new-row span, .side-line, .agent-text, .tile-name, .server-text) {
+	.app.railed .side-search {
+		display: none;
+	}
+	.app.railed :is(.side-line, .agent-text, .tile-name, .server-text) {
 		display: none;
 	}
 	.app.railed .list {
 		justify-items: center;
-		width: 58px;
-		flex: 0 1 auto;
-		overflow: auto;
-		scrollbar-width: none;
-		padding: 0 0 10px;
+		width: 64px;
+		padding: 84px 0 4px;
 		gap: 5px;
-	}
-	/* + right after the last of them, under a short line as each part has. */
-	.app.railed .new-row {
-		position: relative;
-		margin-top: 9px;
-	}
-	.app.railed .new-row::before {
-		content: '';
-		position: absolute;
-		top: -6px;
-		left: 50%;
-		width: 16px;
-		height: 1px;
-		translate: -50% 0;
-		background: var(--line-strong);
 	}
 	/* On the rail a pinned agent is its thread, as every agent is, first, with a short line
 	   under them, then the list, a group chat its woven threads, and a short line before a
@@ -1945,7 +2015,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.app.railed .pins {
 		display: grid;
 		justify-items: center;
-		gap: 2px;
+		gap: 5px;
 		margin: 0;
 	}
 	.app.railed .pins::after,
@@ -1964,8 +2034,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		display: none;
 	}
 	.app.railed :is(.agent, .tile) {
-		width: 42px;
-		height: 42px;
+		width: 50px;
+		height: 50px;
 		padding: 0;
 		justify-content: center;
 		border-radius: 50%;
@@ -1977,40 +2047,101 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		background: var(--hover);
 	}
 	.app.railed :is(.agent, .tile) svg[data-loop] {
-		width: 31px;
-		height: 31px;
+		width: 37px;
+		height: 37px;
 	}
-	.app.railed:not(.in-room):not(.in-moss):not(.in-new) .agent.on,
-	.app.railed.in-new .side [aria-current=true],
-	.app.railed.in-moss .agent[data-agent='Moss'] {
-		background: color-mix(in srgb, var(--tint) 13%, var(--bg));
+	.app.railed .room .weave {
+		width: 30px;
+		height: 16px;
+		margin: 0;
 	}
-	.app .side-foot {
-		height: 72px;
-		gap: 3px;
-		padding: 0 7px 24px;
-		justify-content: flex-start;
+	.app.railed .side-foot {
+		width: 64px;
+		align-items: center;
+		padding: 4px 0 12px;
 	}
-	.app .side-foot .server-text { display:none; }
-	.app .side-foot .server {
-		flex: none;
-		width: 35px;
+	.app.railed .foot-tools {
+		display: contents;
+	}
+	.app.railed .add {
+		order: 1;
+		margin: 0;
+	}
+	.app.railed .foot-line {
+		order: 2;
+		width: 16px;
+	}
+	.app.railed .gear-slot {
+		order: 3;
+		width: auto;
+	}
+	.app.railed .server {
+		order: 4;
 		padding: 0;
-		justify-content: center;
 	}
 
-	/* The title bar, with the agent's header in it, over the chat only. */
+	/* The title bar, with the agent's header in it, over the chat only: the chat reaches up under
+	   it, and it's drawn over the chat, its ground solid behind the header and fading out to its
+	   foot (app.rs, title_over, under_fade). */
 	.main {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		flex: 1;
 		min-width: 0;
 	}
 	.titlebar {
+		position: relative;
+		z-index: 3;
 		display: flex;
 		align-items: center;
 		height: var(--layout-titlebar);
 		flex: none;
+		background: linear-gradient(var(--bg) 48px, transparent var(--layout-titlebar));
+	}
+	/* The sidebar's edge, over the main column's: the rail's under the title bar, whose click
+	   opens the sidebar, its line darker under the pointer (app.rs, rail_edge); the open
+	   sidebar's whole height, which drags it (bar_edge). */
+	.rail-edge,
+	.bar-edge {
+		position: absolute;
+		z-index: 4;
+		bottom: 0;
+		display: none;
+		justify-content: center;
+	}
+	.rail-edge {
+		top: var(--layout-titlebar);
+		left: -4px;
+		width: 8px;
+		cursor: e-resize;
+	}
+	.bar-edge {
+		top: 0;
+		left: -3px;
+		width: 7px;
+		cursor: col-resize;
+	}
+	.rail-edge span,
+	.bar-edge span {
+		width: 2px;
+		height: 100%;
+	}
+	.bar-edge span {
+		width: 1px;
+	}
+	.rail-edge:hover span,
+	.bar-edge:hover span,
+	.app.resizing .bar-edge span {
+		background: var(--line-strong);
+	}
+	.app.railed:not(.drawer, .living) .rail-edge,
+	.app:not(.railed, .drawer, .living) .bar-edge {
+		display: flex;
+	}
+	.app.resizing,
+	.app.resizing * {
+		cursor: col-resize !important;
 	}
 	/* What's in it never reaches past it, into the window's buttons. Its popovers hang from the
 	   window, not from it, so they aren't cut. */
@@ -2181,7 +2312,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		top: 17px;
 		left: 16px;
 		gap: 9px;
-		z-index: 1;
+		z-index: 10;
 	}
 	.lights i {
 		width: 14px;
@@ -2200,24 +2331,19 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		display: flex;
 	}
 	:global(html[data-os='mac']) .side-top {
-		padding-left: 92px;
+		padding-left: 84px;
 	}
 	:global(html[data-os='mac']) .winctl {
 		display: none;
 	}
-	/* With the sidebar put away, the lights reach past the rail, so the title bar crosses the
-	   window over it, with the control that opens the sidebar after the lights, and the rail
-	   begins under it. */
-	:global(html[data-os='mac']) .app.railed .side {
-		background: none;
-		border-right: 0;
-	}
-	:global(html[data-os='mac']) .side-foot { padding-top: 36px; }
-	:global(html[data-os='mac']) .app.railed .header {
-		padding-left: 60px;
+	/* The lights sit over the sidebar or the rail, which runs from the window's top as a Mac's
+	   sidebar does, and the rail's agents start a little lower, clear of them. */
+	:global(html[data-os='mac']) .app.railed .list {
+		padding-top: 92px;
 	}
 
-	/* The chat: a column 740 wide at most, newest at the bottom. */
+	/* The chat: a column 740 wide at most, newest at the bottom. It reaches up under the title
+	   bar, its first row starting clear of it, and scrolls up under it (app.rs, chat_under). */
 	.chat {
 		position: relative;
 		flex: 1;
@@ -2227,7 +2353,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		scrollbar-width: thin;
 		display: flex;
 		flex-direction: column-reverse;
-		padding: 0 24px;
+		margin-top: calc(-1 * var(--layout-titlebar));
+		padding: var(--layout-titlebar) 24px 0;
 	}
 	/* The column leaves each row's hover strip beside it, where its time and buttons are,
 	   inside the chat (app.rs, ROW_SIDE: 70 from the chat's edge). */
@@ -4825,7 +4952,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	.app.in-new .msgs.mine, .app.starting .chat { display:none; }
 	.app.in-new .side [data-agent].on { background:none; }
-	.app.in-new .side [aria-current=true] { background:var(--active); }
+	.app.in-new .side [aria-current=true] { background:color-mix(in srgb, var(--tint) 13%, var(--bg)); }
 	.app.starting .composer-wrap { margin:auto 0; overflow:auto; max-height:calc(100% - 58px); }
 	[data-greeting]:not([hidden]) { display:grid; justify-items:center; gap:20px; margin-bottom:24px; font-size:30px; }
 	[data-greeting] b { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -5772,9 +5899,6 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		margin-left: auto;
 		font-variant-numeric: tabular-nums;
 	}
-	:global(html[data-os='mac']) .app.railed .live-head {
-		padding-left: 60px;
-	}
 	.live {
 		flex: 1;
 		min-height: 0;
@@ -5872,7 +5996,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	.app.drawer .side {
 		display:flex; position:absolute; inset:0 auto 0 0; z-index:9;
-		width:min(var(--layout-sidebar),82%); background:transparent;
+		width:min(var(--side-w, var(--layout-sidebar)),82%);
 		animation:side-in .22s cubic-bezier(.2,.7,.3,1) both;
 	}
 	.app.drawer .shade {
@@ -5881,8 +6005,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	}
 	@media (min-width:561px) { .app.drawer .main { margin-left:var(--layout-rail); } }
 	/* No room for the rail, as on a phone: the header's control opens the whole sidebar over
-	   the chat, with a shade over the rest, and a row, the sidebar's own control or the shade
-	   closes it (demo.ts). */
+	   the chat, with a shade over the rest, and a row or the shade closes it (demo.ts). */
 	@media (max-width: 560px) {
 		.composer-tools { gap:0; }
 		.composer-tools .chip { padding-inline:2px; }

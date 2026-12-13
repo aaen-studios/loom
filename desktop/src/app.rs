@@ -9477,7 +9477,9 @@ ACTA_KEY=secret:ACTA_KEY",
             .flex()
             .items_center()
             .gap(px(space::M))
-            .px(px(space::M))
+            // Its thread's middle where the rail's is, as an agent's row has it.
+            .pl(px(SIDE_MARK_LEFT))
+            .pr(px(space::M))
             .py(px(space::S))
             .rounded(px(radius::ROW))
             .cursor_pointer()
@@ -9493,13 +9495,13 @@ ACTA_KEY=secret:ACTA_KEY",
                 })
             })
             .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
-            .child(crate::loops::agent(
+            .child(side_mark(crate::loops::agent(
                 a,
                 self.model.mood(&a.id),
                 thread::color(&a.color, p.dark),
                 (26., 22.),
                 self.model.finished_at(&a.id),
-            ))
+            )))
             .child(
                 div()
                     .flex_1()
@@ -9543,8 +9545,8 @@ ACTA_KEY=secret:ACTA_KEY",
             .child(Icon::new(Ico::Lock).xsmall())
     }
 
-    /// An agent's row in the sidebar: its thread, its name, and what it's on after it.
-    /// A click opens its chat, a right-click its menu.
+    /// An agent's row in the sidebar: its thread, its name, and under it what it's on, or
+    /// else what was said last in its chat. A click opens its chat, a right-click its menu.
     fn agent_row(&self, a: &model::Agent, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
         let selected = self.model.selected.as_deref() == Some(a.id.as_str())
@@ -9577,8 +9579,8 @@ ACTA_KEY=secret:ACTA_KEY",
             .flex()
             .items_center()
             .gap(px(space::M))
-            // Its thread where the rail draws it (`RAIL_CENTRE`), past the list's own 10.
-            .pl(px(RAIL_CENTRE - 10. - RAIL_MARK / 2.))
+            // Its thread's middle where the rail's is (`SIDE_MARK_LEFT`).
+            .pl(px(SIDE_MARK_LEFT))
             .pr(px(space::M))
             .h(px(SIDE_ROW))
             .rounded(px(14.))
@@ -9981,9 +9983,9 @@ ACTA_KEY=secret:ACTA_KEY",
     }
 
     /// The sidebar open, on its own ground, as the rail is: after a Mac's traffic lights
-    /// the control that collapses it and the update icon, and at the top's end search and
-    /// +; the agents from under the title bar, which they scroll under; at its foot the
-    /// server and settings.
+    /// the update icon, and at the top's end search; the agents from under the title bar,
+    /// which they scroll under; at its foot, under a line, settings with + at the end, and
+    /// the server. Dragging its edge towards the rail collapses it (`bar_dragger`).
     fn whole_sidebar(&mut self, width: f32, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let searching = !self.model.query.trim().is_empty();
@@ -10059,7 +10061,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .child(
                         div()
                             .pt(px(under))
-                            .px(px(10.))
+                            .px(px(SIDE_LIST))
                             .pb(px(space::S))
                             .child(if searching { self.hits(cx) } else { list }),
                     ),
@@ -10127,7 +10129,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                         .id("side-search")
                                         .role(Role::Button)
                                         .aria_label("Search")
-                                        .tooltip(tip("Search"))
+                                        .tooltip(tip(SIDE_SEARCH))
                                         .size(px(RAIL_TOOL))
                                         .flex_none()
                                         .flex()
@@ -10138,8 +10140,11 @@ ACTA_KEY=secret:ACTA_KEY",
                                         .cursor_pointer()
                                         .soft_hover(transparent_black(), p.hover, None)
                                         .child(Icon::new(IconName::Search).size(px(19.)))
+                                        // The quick switcher, as Ctrl+K opens it.
                                         .on_click(cx.listener(|this, _, window, cx| {
-                                            this.search_all(window, cx)
+                                            if this.keys_work() {
+                                                this.toggle_switcher(window, cx);
+                                            }
                                         })),
                                 )
                             }),
@@ -10148,7 +10153,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .when_some(self.update_pop(false, cx), |d, pop| d.child(pop))
     }
 
-    /// + at the foot of the rail and of the open sidebar: what to make, a new agent, a
+    /// The + at the foot of the rail and of the open sidebar: what to make, a new agent, a
     /// group chat or a folder.
     fn add_button(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
@@ -33750,6 +33755,24 @@ fn rail_dot(p: Palette) -> Div {
         .bg(p.ink)
 }
 
+/// The open sidebar over the chat in a narrow window, `left` from the window's edge as it
+/// slides in. It takes the pointer from the shade under it, whose press closes it, so a
+/// press on a row reaches the row alone and its click opens the chat.
+fn drawer_side(side: Div, left: f32) -> Div {
+    side.absolute().left(px(left)).top_0().occlude()
+}
+
+/// A row's mark in the open sidebar's list, in a slot as wide as an agent's thread there,
+/// so a smaller mark has its middle where the others' is (`SIDE_MARK_LEFT`).
+fn side_mark(mark: impl IntoElement) -> Div {
+    div()
+        .w(px(RAIL_MARK))
+        .flex_none()
+        .flex()
+        .justify_center()
+        .child(mark)
+}
+
 /// A button at the open sidebar's foot, centred where the rail's column has it.
 fn rail_slot(child: impl IntoElement) -> Div {
     div()
@@ -34087,6 +34110,95 @@ mod placeholder_tests {
         assert_eq!(says(cx), "Reply to Claude", "after it's set aside");
         cx.update(|window, cx| set_composer_placeholder(&composer, String::new(), window, cx));
         assert_eq!(says(cx), "", "when the next one comes");
+    }
+}
+
+// In a narrow window the open sidebar slides over the chat with a shade under it, whose
+// press closes it. A press on a row in it reaches the row alone, so the row's click
+// opens its chat rather than the press closing the sidebar first.
+#[cfg(test)]
+mod drawer_tests {
+    use super::drawer_side;
+    use gpui::{
+        div, point, prelude::FluentBuilder as _, px, Context, InteractiveElement as _, IntoElement,
+        Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
+        Render, StatefulInteractiveElement as _, Styled as _, TestAppContext, VisualTestContext,
+        Window,
+    };
+
+    /// The shade and, while it isn't shut, the sidebar over it with one row, as `render`
+    /// draws them for the drawer.
+    #[derive(Default)]
+    struct Drawer {
+        shut: bool,
+        picked: bool,
+    }
+
+    impl Render for Drawer {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .relative()
+                .child(
+                    div()
+                        .id("shade")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.shut = true;
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .when(!self.shut, |d| {
+                    d.child(drawer_side(
+                        div().w(px(260.)).h(px(400.)).child(
+                            div()
+                                .id("row")
+                                .mt(px(100.))
+                                .h(px(54.))
+                                .w_full()
+                                .on_click(cx.listener(|this, _, _, _| this.picked = true)),
+                        ),
+                        0.,
+                    ))
+                })
+        }
+    }
+
+    fn click(at: Point<Pixels>, cx: &mut VisualTestContext) {
+        cx.simulate_event(MouseDownEvent {
+            position: at,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position: at,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 1,
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_row_in_the_sidebar_over_the_chat_keeps_its_click(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (view, cx) = cx.add_window_view(|_, _| Drawer::default());
+        cx.run_until_parked();
+        click(point(px(100.), px(120.)), cx);
+        let (shut, picked) = cx.update(|_, cx| (view.read(cx).shut, view.read(cx).picked));
+        assert!(picked, "the row took the click");
+        assert!(!shut, "the shade under the sidebar took nothing");
+        // Beside the sidebar, the shade closes it.
+        click(point(px(400.), px(120.)), cx);
+        assert!(cx.update(|_, cx| view.read(cx).shut));
     }
 }
 
@@ -35349,12 +35461,10 @@ impl Render for Loom {
                             }),
                         ),
                 )
-                .child(
-                    self.sidebar(false, ww, window.is_a11y_active(), cx)
-                        .absolute()
-                        .left(px((k - 1.) * whole_w))
-                        .top_0(),
-                )
+                .child(drawer_side(
+                    self.sidebar(false, ww, window.is_a11y_active(), cx),
+                    (k - 1.) * whole_w,
+                ))
             })
             // From the rail, the update popup comes out beside it, past the rail's edge.
             .when_some(
@@ -36091,6 +36201,12 @@ const RAIL_TOOL: f32 = 40.0;
 const RAIL_CENTRE: f32 = layout::RAIL / 2.;
 /// An agent's row in the open sidebar: its name over what it's on or what was said last.
 const SIDE_ROW: f32 = 54.0;
+/// How far in from the open sidebar's edges its list is (`whole_sidebar`).
+const SIDE_LIST: f32 = 10.0;
+/// Where a row in the open sidebar's list starts its mark, a slot `RAIL_MARK` wide, so the
+/// mark's middle is on `RAIL_CENTRE` as the rail's are and the foot's buttons: past the
+/// list's own `SIDE_LIST` and `agent_list`'s `space::S`.
+const SIDE_MARK_LEFT: f32 = RAIL_CENTRE - SIDE_LIST - space::S - RAIL_MARK / 2.;
 const UPDATE_WIDTH: f32 = 90.;
 /// A pinned agent's tile: three across the sidebar, inside its sides, a little apart.
 const TILE: f32 = ((layout::SIDEBAR - 2.0 * space::S - 2.0 * space::XS) / 3.0) as i32 as f32;
@@ -36107,6 +36223,11 @@ const TILE_THREAD: (f32, f32) = (52.0, 36.0);
 const BAR_OPEN: &str = "Open sidebar  ⌘B";
 #[cfg(not(target_os = "macos"))]
 const BAR_OPEN: &str = "Open sidebar  Ctrl+B";
+/// What search at the open sidebar's top does, under the pointer: the quick switcher.
+#[cfg(target_os = "macos")]
+const SIDE_SEARCH: &str = "Search  ⌘K";
+#[cfg(not(target_os = "macos"))]
+const SIDE_SEARCH: &str = "Search  Ctrl+K";
 
 /// What a new sidebar folder is called until the person names it.
 const NEW_FOLDER: &str = "New folder";
