@@ -30007,9 +30007,11 @@ impl Instance {
         let most = defaults.workers_of(agent.copy(), d.copy())
         let running = try i.store.workers_running(user.copy(), agent_id.copy())
         if running >= most { return (Json.Null, "{running} workers are running already, the most at once. Wait for one to report, or stop one with stop_worker.") }
-        let budget = defaults.budget_of(agent.copy(), d)
-        let used = try i.store.worker_tokens(user.copy(), agent_id.copy(), period_start(String("day"), now()))
-        if used >= budget { return (Json.Null, "Your workers used today's {budget} tokens, so no worker starts until tomorrow. Do it yourself in short steps, and tell your person, who can raise the budget in your settings.") }
+        // With no limit, the day's tokens are only counted.
+        if let budget = defaults.budget_of(agent.copy(), d) {
+            let used = try i.store.worker_tokens(user.copy(), agent_id.copy(), period_start(String("day"), now()))
+            if used >= budget { return (Json.Null, "Your workers used today's {budget} tokens, so no worker starts until tomorrow. Do it yourself in short steps, and tell your person, who can raise the budget in your settings.") }
+        }
         let id = try i.store.new_id("w")
         let place = match workers.place_of(id.copy(), place_kind, repo) {
             ok(p) => p,
@@ -30564,7 +30566,7 @@ impl Instance {
             for w in listed_now { out.push(workers.listed(w, t)) }
             let d = try i.store.defaults(user.copy())
             let used = try i.store.worker_tokens(user.copy(), agent_id.copy(), period_start(String("day"), t))
-            return Answer.Value(Obj.new().j("workers", Json.Array(out)).i("most", defaults.workers_of(agent.copy(), d.copy())).i("tokens_today", used).i("budget", defaults.budget_of(agent, d)).done())
+            return Answer.Value(Obj.new().j("workers", Json.Array(out)).i("most", defaults.workers_of(agent.copy(), d.copy())).i("tokens_today", used).j("budget", defaults.budget_json(agent, d)).done())
         }
         let id = str_at(args.copy(), "worker") ?? String()
         let task = try i.store.task(user.copy(), id.copy()) else return Answer.Refused(String("not_found"), String("There's no such worker."))
@@ -39206,8 +39208,8 @@ impl Instance {
                 if at(args.copy(), "worker_budget") == Json.Null {
                     _ = o.m.remove(String("worker_budget"))
                 } else {
-                    let n = defaults.budget_given(at(args.copy(), "worker_budget"), defaults.WORKER_BUDGET) else return Answer.Refused(String("bad_request"), "worker_budget is tokens a day, {defaults.WORKER_BUDGET_LEAST} to {defaults.WORKER_BUDGET_MOST}, or null to follow the default.")
-                    o.m.insert(String("worker_budget"), Json.Int(n))
+                    let b = defaults.budget_given(at(args.copy(), "worker_budget")) else return Answer.Refused(String("bad_request"), "worker_budget is tokens a day, {defaults.WORKER_BUDGET_LEAST} to {defaults.WORKER_BUDGET_MOST}, \"{defaults.NO_LIMIT}\" for no limit, or null to follow the default.")
+                    o.m.insert(String("worker_budget"), b)
                 }
             }
             // Whether its program suggests the person's next message; null follows the default.

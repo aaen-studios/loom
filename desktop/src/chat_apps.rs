@@ -926,16 +926,16 @@ impl Loom {
         // Others' asks: what they may spend there a day, and what they've spent today.
         let mut budgets: Vec<(String, String)> = chat::BUDGETS
             .iter()
-            .map(|&n| (n.to_string(), chat::budget_words(n)))
+            .map(|&b| (b.key(), chat::budget_words(b)))
             .collect();
         if !chat::BUDGETS.contains(&place.budget) {
-            budgets.push((place.budget.to_string(), chat::budget_words(place.budget)));
+            budgets.push((place.budget.key(), chat::budget_words(place.budget)));
         }
         let budget = self.chat_picker(
             ChatMenu::Budget,
             chat::budget_words(place.budget),
             budgets,
-            &place.budget.to_string(),
+            &place.budget.key(),
             &place.id,
             cx,
         );
@@ -1331,10 +1331,8 @@ impl Loom {
                                 };
                                 this.model.chat_set_everyone(&place, e)
                             }
-                            ChatMenu::Budget => value
-                                .parse()
-                                .ok()
-                                .and_then(|n| this.model.chat_set_budget(&place, n)),
+                            ChatMenu::Budget => crate::model::Budget::from_key(&value)
+                                .and_then(|b| this.model.chat_set_budget(&place, b)),
                         };
                         if let Some(f) = f {
                             this.send(f);

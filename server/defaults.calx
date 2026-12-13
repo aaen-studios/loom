@@ -17,7 +17,8 @@ module server.defaults
 //   agent is never busy for long: it starts workers for long work, docs/agents.md,
 //   "Background mode").
 // - `workers` and `worker_budget`: in Background mode, how many workers an
-//   agent runs at once, 1 to 5, and how many tokens its workers use a day.
+//   agent runs at once, 1 to 5, and how many tokens its workers may use a day,
+//   or `"none"` for no limit, which it is until the person sets a number.
 // - `router_brain` and `router_model`: the program and the model the group chats'
 //   router runs on (docs/chat.md, "Group chats"); "" for the program is the one loom
 //   picks, and the model is `haiku` until the person picks another.
@@ -50,7 +51,9 @@ pub const INSTRUCTIONS_MOST: usize = 8000
 // Background mode's limits, unless the person sets others (docs/agents.md, "Limits").
 pub const WORKERS: i64 = 3
 pub const WORKERS_MOST: i64 = 5
-pub const WORKER_BUDGET: i64 = 1000000
+// No limit on the workers' tokens a day, kept as this string: null is how an
+// agent's field follows the default, so no limit needs a value of its own.
+pub const NO_LIMIT: str = "none"
 pub const WORKER_BUDGET_LEAST: i64 = 10000
 pub const WORKER_BUDGET_MOST: i64 = 1000000000
 
@@ -58,7 +61,7 @@ const FIELDS: str = "brain backup config permission instructions busy workers wo
 
 // The defaults a person has before they change any.
 pub fn blank() -> Json {
-    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).i("workers", WORKERS).i("worker_budget", WORKER_BUDGET).s("router_brain", String()).s("router_model", String("haiku")).s("computer_system", String()).s("computer_screen", String()).s("new_topic", String("fresh")).b("suggest", false).b("report_bugs", true).i("revision", 0).s("by", String()).i("at", 0).done()
+    return Obj.new().s("brain", String()).s("backup", String()).j("config", Obj.new().done()).s("permission", String("auto")).s("instructions", String()).s("busy", String("steer")).i("workers", WORKERS).s("worker_budget", String(NO_LIMIT)).s("router_brain", String()).s("router_model", String("haiku")).s("computer_system", String()).s("computer_screen", String()).s("new_topic", String("fresh")).b("suggest", false).b("report_bugs", true).i("revision", 0).s("by", String()).i("at", 0).done()
 }
 
 // The defaults as kept, with each field there, its blank where it's missing.
@@ -67,9 +70,10 @@ pub fn filled(kept: Json) -> Json {
     if let Json.Object(b) = blank() {
         for (k, v) in b {
             let had = kept.get(k.copy()) ?? Json.Null
+            // The workers' tokens a day are a number or "none", whichever was kept.
             let keep = match had {
                 Json.Null => false,
-                _ => had.kind() == v.kind(),
+                _ => if k == "worker_budget" { budget_given(had.copy()) != none } else { had.kind() == v.kind() },
             }
             m.insert(k.copy(), if keep { had } else { v.copy() })
         }
@@ -158,8 +162,14 @@ pub fn apply(old: Json, args: Json) -> Json ! Error {
         o.m.insert(String("workers"), Json.Int(n))
     }
     if has(args.copy(), "worker_budget") {
-        let n = budget_given(at(args.copy(), "worker_budget"), WORKER_BUDGET) else fail "worker_budget is tokens a day, {WORKER_BUDGET_LEAST} to {WORKER_BUDGET_MOST}."
-        o.m.insert(String("worker_budget"), Json.Int(n))
+        // null is the default's own default: no limit.
+        let v = at(args.copy(), "worker_budget")
+        var b = Json.Str(String(NO_LIMIT))
+        if v != Json.Null {
+            let given = budget_given(v) else fail "worker_budget is tokens a day, {WORKER_BUDGET_LEAST} to {WORKER_BUDGET_MOST}, or \"{NO_LIMIT}\" for no limit."
+            b = given
+        }
+        o.m.insert(String("worker_budget"), b)
     }
     if has(args.copy(), "router_brain") {
         let v = at(args.copy(), "router_brain")
@@ -274,12 +284,13 @@ pub fn workers_given(v: Json, fallback: i64) -> i64? {
     return some(n)
 }
 
-// A daily budget of tokens, as given: null for `fallback`, or within its bounds.
-pub fn budget_given(v: Json, fallback: i64) -> i64? {
-    if v == Json.Null { return some(fallback) }
+// A daily budget of tokens as it's kept, from what was given: "none" for no
+// limit, or a number within its bounds; none for anything else.
+pub fn budget_given(v: Json) -> Json? {
+    if v.as_str() == some(String(NO_LIMIT)) { return some(Json.Str(String(NO_LIMIT))) }
     let n = v.as_i64() else return none
     if n < WORKER_BUDGET_LEAST or n > WORKER_BUDGET_MOST { return none }
-    return some(n)
+    return some(Json.Int(n))
 }
 
 // How many workers the agent runs at once in Background mode: its own
@@ -292,14 +303,19 @@ pub fn workers_of(agent: Json, defaults: Json) -> i64 {
     return workers_given(at(defaults, "workers"), WORKERS) ?? WORKERS
 }
 
-// How many tokens the agent's workers use a day: its own `worker_budget`, or
-// the default's.
-pub fn budget_of(agent: Json, defaults: Json) -> i64 {
+// The agent's workers' tokens a day, as worker.list gives them: its own
+// `worker_budget`, or the default's, a number or "none" for no limit.
+pub fn budget_json(agent: Json, defaults: Json) -> Json {
     let mine = at(agent, "worker_budget")
     if mine != Json.Null {
-        if let n = budget_given(mine, WORKER_BUDGET) { return n }
+        if let b = budget_given(mine) { return b }
     }
-    return budget_given(at(defaults, "worker_budget"), WORKER_BUDGET) ?? WORKER_BUDGET
+    return budget_given(at(defaults, "worker_budget")) ?? Json.Str(String(NO_LIMIT))
+}
+
+// How many tokens the agent's workers may use a day, or none for no limit.
+pub fn budget_of(agent: Json, defaults: Json) -> i64? {
+    return budget_json(agent, defaults).as_i64()
 }
 
 // Whether agents offer to report a bug in loom, as the person's defaults say:
@@ -441,15 +457,38 @@ fn background_is_the_third_choice_with_its_limits() {
     assert(busy_of(Obj.new().s("busy", String("background")).done(), blank()) == "background")
     // A kept `busy` that isn't one of the three follows the default.
     assert(busy_of(Obj.new().s("busy", String("drop")).done(), blank()) == "steer")
-    assert(workers_of(Obj.new().done(), blank()) == WORKERS and budget_of(Obj.new().done(), blank()) == WORKER_BUDGET)
+    assert(workers_of(Obj.new().done(), blank()) == WORKERS and budget_of(Obj.new().done(), blank()) == none)
     let set = apply(blank(), Obj.new().i("workers", 5).i("worker_budget", 200000).done())!
-    assert(workers_of(Obj.new().done(), set.copy()) == 5 and budget_of(Obj.new().done(), set.copy()) == 200000)
+    assert(workers_of(Obj.new().done(), set.copy()) == 5 and budget_of(Obj.new().done(), set.copy()) == some(200000))
     assert(workers_of(Obj.new().i("workers", 1).done(), set.copy()) == 1)
-    assert(budget_of(Obj.new().i("worker_budget", 50000).done(), set.copy()) == 50000)
+    assert(budget_of(Obj.new().i("worker_budget", 50000).done(), set.copy()) == some(50000))
     assert(workers_of(Obj.new().j("workers", Json.Null).done(), set.copy()) == 5)
     assert(int_at(apply(set, Obj.new().j("workers", Json.Null).done())!, "workers") == some(WORKERS))
     assert(refused(Obj.new().i("workers", 6).done()) and refused(Obj.new().i("workers", 0).done()))
     assert(refused(Obj.new().i("worker_budget", 5).done()) and refused(Obj.new().s("workers", String("3")).done()))
+}
+
+@test
+fn workers_tokens_a_day_have_no_limit_until_a_number_is_set() {
+    // No limit at first, for the defaults and for an agent that follows them.
+    assert(str_at(blank(), "worker_budget") == some(String(NO_LIMIT)))
+    assert("{budget_json(Obj.new().done(), blank())}" == #""none""#)
+    // A number set in the defaults holds for an agent that follows them; "none" takes it off.
+    let set = apply(blank(), Obj.new().i("worker_budget", 500000).done())!
+    assert(budget_of(Obj.new().done(), set.copy()) == some(500000))
+    let off = apply(set.copy(), Obj.new().s("worker_budget", String("none")).done())!
+    assert(str_at(off.copy(), "worker_budget") == some(String(NO_LIMIT)) and budget_of(Obj.new().done(), off.copy()) == none)
+    // null goes back to the default's own default, no limit.
+    assert(budget_of(Obj.new().done(), apply(set.copy(), Obj.new().j("worker_budget", Json.Null).done())!) == none)
+    // An agent's own wins either way: no limit over a default's number, a number over no limit.
+    assert(budget_of(Obj.new().s("worker_budget", String("none")).done(), set.copy()) == none)
+    assert(budget_of(Obj.new().i("worker_budget", 300000).done(), off) == some(300000))
+    // A number kept from before stays as it was, and so does "none".
+    assert(int_at(filled(Obj.new().i("worker_budget", 750000).done()), "worker_budget") == some(750000))
+    assert(str_at(filled(Obj.new().s("worker_budget", String("none")).done()), "worker_budget") == some(String(NO_LIMIT)))
+    // Anything else is refused, and a kept value that's neither reads as no limit.
+    assert(refused(Obj.new().s("worker_budget", String("lots")).done()) and refused(Obj.new().i("worker_budget", 0).done()))
+    assert(str_at(filled(Obj.new().s("worker_budget", String("lots")).done()), "worker_budget") == some(String(NO_LIMIT)))
 }
 
 @test
