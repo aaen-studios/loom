@@ -2,7 +2,8 @@ module tests.protocol.background
 
 // Background mode (docs/agents.md, "Background mode"): an agent that's never busy.
 // The lead answers a quick question at once while a long job runs in a worker
-// it started, and the job's result comes as one plain message. A worker asks
+// it started, and the job's result comes as one plain message, or nothing,
+// with no failed turn, when there's nothing new in it (#744). A worker asks
 // and is answered, its risky step asks the person naming it, a lead's turn
 // still going after half a minute (six seconds here) moves to a worker, the
 // limits hold, and the person stops one worker or all. A message while the lead
@@ -32,6 +33,10 @@ const SLEEPER: str = #"/mcp start_worker {"job":"Sleep on it","prompt":"/nap 600
 const ANOTHER: str = #"/mcp start_worker {"job":"Another","prompt":"never"}"#
 const SPENDER: str = #"/mcp start_worker {"job":"Spend","prompt":"/tokens 20000\nspent"}"#
 const MORE: str = #"/mcp start_worker {"job":"More","prompt":"more"}"#
+// A worker whose report the lead has nothing to add to: the fake agent, given
+// only notes that say NOTHING_NEW, ends its turn as Devin's program does when
+// its model says nothing, with an error saying so (#744).
+const ECHO: str = #"/mcp start_worker {"job":"Say it again","prompt":"/nap 1500\n/mcp report {\"kind\":\"done\",\"text\":\"NOTHING_NEW\"}\nechoed"}"#
 
 fn send(app: mut Session, conversation: String, cid: str, text: String) -> Json ! Error {
     return try send_as(mut app, conversation, cid, text, false)
@@ -150,6 +155,41 @@ fn prompted(app: mut Session, mark: usize, conversation: String) -> String ! Err
     }
 }
 
+// How the first turn in `conversation` with no message of the person's
+// (`answering` "") since `mark` ended: its run.finished's status and error.
+fn inbox_finished(app: mut Session, mark: usize, conversation: String) -> (String, Json) ! Error {
+    var n = mark
+    var inbox_run = String()
+    loop {
+        while n < app.frames.len() {
+            let f = app.frames[n].copy()
+            n += 1
+            let kind = str_at(f.copy(), "kind") ?? String()
+            if inbox_run.len() == 0 and kind == "run.started" and str_at(f.copy(), "conversation") == some(conversation.copy()) and str_at(f.copy(), "answering") == some(String()) and bool_at(f.copy(), "quiet") == none { inbox_run = str_at(f.copy(), "run") ?? String() }
+            if inbox_run.len() > 0 and kind == "run.finished" and str_at(f.copy(), "run") == some(inbox_run.copy()) { return (str_at(f.copy(), "status") ?? String(), at(f, "error")) }
+        }
+        _ = try app.until("event", "", 60000)
+    }
+}
+
+// Whether a reply in `conversation` since `mark` has loom's run_failed card.
+fn failed_since(app: Session, mark: usize, conversation: String) -> bool {
+    var n = mark
+    while n < app.frames.len() {
+        let f = app.frames[n].copy()
+        n += 1
+        if str_at(f.copy(), "kind") != some(String("message.created")) { continue }
+        let m = at(f, "message")
+        if str_at(m.copy(), "conversation") != some(conversation.copy()) { continue }
+        if let Json.Array(blocks) = at(m, "blocks") {
+            for b in blocks {
+                if str_at(at(b, "card"), "type") == some(String("run_failed")) { return true }
+            }
+        }
+    }
+    return false
+}
+
 // Whether a reply ends with loom's line that its turn goes on in the background.
 fn moved_on(m: Json) -> bool {
     if let Json.Array(blocks) = at(m, "blocks") {
@@ -227,6 +267,21 @@ fn run(i: Instance) ! Error {
     try check(result.contains("42 socks, all paired") and result.contains("is done"), "its report comes to the lead, which tells the person in one message")
     let after = at(try app.cmd("t_3", "worker.list", Obj.new().s("agent", lead.copy()).done()), "value")
     try check(at(after.copy(), "workers").len() == 1 and int_at(after.copy(), "most") == some(3) and int_at(after, "budget") == some(1000000), "worker.list lists it, with the most at once and the day's budget")
+
+    // --- A worker's report with nothing new leaves the lead nothing to say (#744) ---
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_2q", "{ECHO}\nOn it.")
+    let echo = try wait_worker(mut app, mark, String(), "running")
+    let echo_id = str_at(echo, "id") ?? String()
+    _ = try reply_saying(mut app, mark, chat.copy(), "On it.")
+    _ = try wait_worker(mut app, mark, echo_id, "done")
+    let (quiet_status, quiet_error) = try inbox_finished(mut app, mark, chat.copy())
+    try check(quiet_status == "done" and quiet_error == Json.Null, "the lead's turn with the notes, which its program ends saying its model gave no response, ended well")
+    try check(not failed_since(app, mark, chat.copy()), "and leaves no run_failed card in the chat")
+    mark = app.frames.len()
+    _ = try send(mut app, chat.copy(), "m_2r", String(#"/mcp recent_problems {"hours": 2}"#))
+    let problems = reply_text(try reply_in(mut app, mark, chat.copy()))
+    try check(problems.contains("Nothing of your person's failed in loom"), "nor a failed turn in recent_problems")
 
     // --- A worker asks, and its lead answers it ---
     mark = app.frames.len()

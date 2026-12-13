@@ -34285,12 +34285,17 @@ impl Instance {
     // gone from `runs` from the start, so run.finished goes even when keeping its
     // reply or telling what waited on it fails: otherwise every app would show
     // the agent working until the instance restarted.
-    fn finish(i: mut Instance, run_id: String, ended: String, error: String?) ! Error {
+    fn finish(i: mut Instance, run_id: String, ended: String, said_error: String?) ! Error {
         // A lead's turn loom moved to a worker didn't stop: it goes on there
         // (docs/agents.md, "The lead and its workers"), so what waits behind it goes now.
         let moved = i.handed.remove(run_id.copy()) != none
-        let status = if moved and ended == "cancelled" { String("done") } else { ended.copy() }
-        _ = i.inbox_runs.remove(run_id.copy())
+        // A lead's turn with its workers' notes may say nothing, when nothing in
+        // them is new to the person: one whose program calls that an error, as
+        // Devin's does, ended well, with no run_failed card (#744).
+        let from_workers = i.inbox_runs.remove(run_id.copy()) != none
+        let quiet_after_all = turn_failed.quiet_after_all(from_workers, ended.copy(), said_error.copy() ?? String())
+        let status = if (moved and ended == "cancelled") or quiet_after_all { String("done") } else { ended.copy() }
+        let error: String? = if quiet_after_all { none } else { said_error.copy() }
         if let k = i.hand_skip.position(|x| x == run_id) { _ = i.hand_skip.remove(k) }
         if let k = i.cancelling.position(|x| x == run_id) { _ = i.cancelling.remove(k) }
         // A server its agent proposed: its card says how it stands in the kept reply.
