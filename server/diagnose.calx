@@ -2,14 +2,15 @@ module server.diagnose
 
 // Loom looking at itself, for agents (docs/agents-that-do-things.md, "Diagnosis and bug reports"):
 // what loom_status, recent_problems and find_loom_issues answer, the
-// `loom_bug` card report_loom_bug puts in a reply, and the address of
-// GitHub's new-issue page it opens, filled in from the card, which the person
-// files from their own account. The instance gathers what's read from the
-// store and the person's devices; what's here only shapes text and JSON.
+// `loom_bug` card report_loom_bug puts in a reply, what the person's GitHub
+// server is called with to file it from the card under their own account, and
+// the address of GitHub's new-issue page, filled in from the card, for one
+// without GitHub connected. The instance gathers what's read from the store
+// and the person's devices; what's here only shapes text and JSON.
 import std.json.{Json}
 import std.time.{Timestamp}
 import std.url.{encode}
-import shared.obj.{Obj, at, bool_at, int_at, merge, str_at}
+import shared.obj.{Obj, at, bool_at, int_at, merge, str_at, without}
 import server.failed
 import server.vault
 
@@ -220,14 +221,37 @@ pub fn card(id: String, title: String, body: String, version: String, place: Str
     return o.s("state", String("draft")).done()
 }
 
-// The card in `state`: `draft`, `reported` (its page opened), `added` (the
-// similar issue's page opened), `closed` (Not now) or `never` (Don't ask
-// again), with the person's edits, when they made some.
+// The card in `state`: `draft`, `filing` (loom is filing it on GitHub),
+// `filed`, `reported` (GitHub's form opened), `added` (the similar issue's
+// page opened), `closed` (Not now) or `never` (Don't ask again), with the
+// person's edits, when they made some.
 pub fn card_now(c: Json, state: str, title: String?, body: String?) -> Json {
     var o = Obj.new().s("state", String(state))
     if let t = title { o = o.s("title", t) }
     if let b = body { o = o.s("body", b) }
     return merge(c, o.done())
+}
+
+// The card saying whether the person has GitHub connected, so Report on
+// GitHub files it from loom, or GitHub's form opens instead.
+pub fn with_github(c: Json, connected: bool) -> Json {
+    return merge(c, Obj.new().b("github", connected).done())
+}
+
+// The card while loom files it, with the person's edits and no error.
+pub fn filing(c: Json, title: String?, body: String?) -> Json {
+    return card_now(without(c, "error"), "filing", title, body)
+}
+
+// The card once GitHub opened the issue: its number and page.
+pub fn filed(c: Json, number: i64, url: String) -> Json {
+    return merge(without(c, "error"), Obj.new().s("state", String("filed")).j("issue", Obj.new().i("number", number).s("url", url).done()).done())
+}
+
+// The card back as it was before Report on GitHub, its edits kept, with why
+// GitHub didn't open it.
+pub fn not_filed(c: Json, why: String) -> Json {
+    return merge(c, Obj.new().s("state", String("draft")).s("error", why).done())
 }
 
 // Why the person's title or body won't do, or "".
@@ -244,12 +268,13 @@ pub fn bad_edit(title: String?, body: String?) -> String {
 
 // Why `answer` isn't one the card takes now, in `state`, or "".
 pub fn refusal(state: String, answer: String) -> String {
-    let answers = ["keep", "report", "similar", "not_now", "never"]
+    let answers = ["keep", "file", "report", "similar", "not_now", "never"]
     var known = false
     for a in answers {
         if answer == a { known = true }
     }
-    if not known { return String("answer is keep, report, similar, not_now or never.") }
+    if not known { return String("answer is keep, file, report, similar, not_now or never.") }
+    if state == "filing" { return String("That report is being filed on GitHub now.") }
     if state != "draft" { return String("That report has been answered already.") }
     return String()
 }
@@ -262,6 +287,81 @@ pub fn title_key(title: String) -> String {
         if w.trim().len() > 0 { words.push(w.trim().copy()) }
     }
     return words.join(" ")
+}
+
+// --- Filing it from loom (#751) ---
+
+// The tool of GitHub's MCP server that opens an issue, and the one it had
+// before, which a server whose last test found only that one is called with.
+pub const ISSUE_TOOL: str = "issue_write"
+pub const OLD_ISSUE_TOOL: str = "create_issue"
+
+// What a report left `filing` by a restart says: GitHub may have opened it
+// before loom stopped.
+pub const CUT_OFF: str = "Loom stopped while it was filing this, so it may be on GitHub already. Look there before you try again. Your edits are kept."
+
+// The body GitHub's bug form makes of its fields, from the card: each under
+// its label as a heading, and _No response_ for one left empty, as an issue
+// filed from the form reads. `place` is where_options'.
+pub fn issue_body(body: String, version: String, place: String, program: String) -> String {
+    let p = parts_of(body)
+    let fields: List<(str, String)> = [("What happened", p.what.copy()), ("What you expected", p.expected.copy()), ("How to make it happen", p.steps.copy()), ("loom version", version.copy()), ("Where", place.replace(",", ", ")), ("Agent program", program.copy())]
+    var out = List<String>()
+    for (label, v) in fields {
+        let value = if v.trim().len() > 0 { v.trim().copy() } else { String("_No response_") }
+        out.push("### {label}\n\n{value}")
+    }
+    return out.join("\n\n")
+}
+
+// What `tool` is called with to open the issue on REPO: issue_write's method
+// create, or create_issue's, which has none. Labelled bug, as the form labels
+// it, which GitHub leaves off for one who can't label issues there.
+pub fn issue_args(tool: String, title: String, body: String) -> Json {
+    let parts = String(REPO).split("/")
+    var o = Obj.new()
+    if tool == ISSUE_TOOL { o = o.s("method", String("create")) }
+    return o.s("owner", parts[0].copy()).s("repo", parts[1].copy()).s("title", title).s("body", body).j("labels", Json.Array([Json.Str(String("bug"))])).done()
+}
+
+// The number of an issue's page in REPO, in `text`, or 0.
+fn number_in(text: String) -> i64 {
+    let mark = "{REPO}/issues/"
+    let start = text.find(mark.copy()) else return 0
+    var digits = String()
+    for r in text[start + mark.len()..].runes() {
+        if r < '0' or r > '9' { break }
+        digits.push(r)
+    }
+    return i64.parse(digits) ?? 0
+}
+
+// The issue GitHub opened, from what the tool answered: `said`, its JSON
+// (issue_write's `url`, or create_issue's `number` and `html_url`), and
+// `text`, its words, for one that answered in words. Its number and page, or
+// (0, the repository's issues) when it said neither.
+pub fn issue_of(said: Json, text: String) -> (i64, String) {
+    var number = int_at(said.copy(), "number") ?? 0
+    let url = str_at(said.copy(), "html_url") ?? str_at(said, "url") ?? String()
+    if number == 0 { number = number_in(url.copy()) }
+    if number == 0 { number = number_in(text) }
+    if number > 0 { return (number, issue_page(number)) }
+    return (0, String(ISSUES))
+}
+
+// Why GitHub didn't open it, in a line for the card, from what the tool or
+// the server said (`why`). The person's edits are kept, and it says so.
+pub fn filing_failure(why: String) -> String {
+    let w = why.to_lower_root()
+    let kept = "Your edits are kept."
+    if w.contains("no tool") or w.contains("unknown tool") or w.contains("tool not found") { return "Your GitHub server has no tool that opens issues. {kept}" }
+    if w.contains("sign in again") or w.contains("401") or w.contains("bad credentials") { return "GitHub refused your token: it's wrong or ran out. Change it in Spools. {kept}" }
+    if w.contains("403") or w.contains("404") or w.contains("not accessible") or w.contains("not found") { return "GitHub refused it: your token can't open issues on {REPO}. {kept}" }
+    if w.contains("410") or w.contains("disabled") { return "GitHub refused it: issues are turned off on {REPO}. {kept}" }
+    if w.contains("timed out") or w.contains("timeout") or w.contains("in time") { return "GitHub didn't answer in time, so it may be there already. Look on GitHub before you try again. {kept}" }
+    let first = brief(why.trim().split("\n")[0].copy()).trim_suffix(".").copy()
+    if first.len() == 0 { return "GitHub refused it. {kept}" }
+    return "GitHub refused it: {first}. {kept}"
 }
 
 // --- Known issues ---
@@ -423,6 +523,36 @@ fn a_card_answers_once() {
     assert(refusal(String("draft"), String("report")).len() == 0 and refusal(String("reported"), String("report")).len() > 0 and refusal(String("draft"), String("send")).starts_with("answer is"))
     assert(bad_edit(some(String(" ")), none).len() > 0 and bad_edit(some(String("ok")), some(String("b"))).len() == 0)
     assert(title_key(String("  It  Froze ")) == "it froze")
+    assert(refusal(String("draft"), String("file")).len() == 0 and refusal(String("filing"), String("file")).contains("being filed") and refusal(String("filed"), String("file")).contains("answered already"))
+}
+
+@test
+fn a_card_files_once() {
+    let c = with_github(card(String("bug_1"), String("It froze"), String("Body"), String("0.7.0"), String("desktop on Linux"), 0, String()), true)
+    assert(bool_at(c.copy(), "github") == some(true))
+    let going = filing(merge(c.copy(), Obj.new().s("error", String("Earlier")).done()), some(String("It froze on Send")), none)
+    assert(str_at(going.copy(), "state") == some(String("filing")) and str_at(going.copy(), "title") == some(String("It froze on Send")) and at(going.copy(), "error") == Json.Null)
+    let back = not_filed(going.copy(), String("GitHub refused it."))
+    assert(str_at(back.copy(), "state") == some(String("draft")) and str_at(back.copy(), "title") == some(String("It froze on Send")) and str_at(back, "error") == some(String("GitHub refused it.")))
+    let done = filed(going, 742, issue_page(742))
+    assert(str_at(done.copy(), "state") == some(String("filed")) and int_at(at(done.copy(), "issue"), "number") == some(742) and str_at(at(done, "issue"), "url") == some(String("https://github.com/aaen-studios/loom/issues/742")))
+}
+
+@test
+fn the_issue_reads_as_the_form_makes_it() {
+    let body = issue_body(String("It froze.\n## Steps\nClick Send"), String("0.7.0"), String("iPhone app,Server on Linux"), String())
+    assert(body == "### What happened\n\nIt froze.\n\n### What you expected\n\n_No response_\n\n### How to make it happen\n\nClick Send\n\n### loom version\n\n0.7.0\n\n### Where\n\niPhone app, Server on Linux\n\n### Agent program\n\n_No response_", body)
+    let args = issue_args(String(ISSUE_TOOL), String("It froze"), String("B"))
+    assert(str_at(args.copy(), "method") == some(String("create")) and str_at(args.copy(), "owner") == some(String("aaen-studios")) and str_at(args.copy(), "repo") == some(String("loom")) and "{at(args, "labels")}" == "[\"bug\"]")
+    assert(at(issue_args(String(OLD_ISSUE_TOOL), String("t"), String("b")), "method") == Json.Null)
+    assert(issue_of(Obj.new().s("id", String("1")).s("url", String("https://github.com/aaen-studios/loom/issues/742")).done(), String()) == (742, String("https://github.com/aaen-studios/loom/issues/742")))
+    assert(issue_of(Obj.new().i("number", 743).s("html_url", String("https://github.com/aaen-studios/loom/issues/743")).done(), String()).0 == 743)
+    assert(issue_of(Json.Null, String("Opened https://github.com/aaen-studios/loom/issues/744.")).0 == 744)
+    assert(issue_of(Json.Null, String("Done.")) == (0, String(ISSUES)))
+    assert(filing_failure(String("failed to create issue: POST https://api.github.com/repos/aaen-studios/loom/issues: 403 Resource not accessible by personal access token []")) == "GitHub refused it: your token can't open issues on aaen-studios/loom. Your edits are kept.")
+    assert(filing_failure(String("the call timed out")).starts_with("GitHub didn't answer in time"))
+    assert(filing_failure(String("no tool issue_write")).starts_with("Your GitHub server has no tool"))
+    assert(filing_failure(String("Validation Failed: title is too long.")) == "GitHub refused it: Validation Failed: title is too long. Your edits are kept.")
 }
 
 @test

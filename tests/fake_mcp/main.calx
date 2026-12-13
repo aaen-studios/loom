@@ -15,6 +15,13 @@ module tests.fake_mcp.main
 // With FAKE_SENT set to a file, it offers `send_email {to, subject, body, cc?}`
 // too, for draft cards (docs/agents-that-do-things.md, "Drafts"), which adds a line of JSON with what
 // it was given to that file, or fails for an address with "bounce" in it.
+// With FAKE_ISSUES set to a file, it offers `issue_write {method, owner, repo,
+// title, body, labels?}` too, as GitHub's MCP server does, for a report of a bug
+// in loom filed from its card (docs/agents-that-do-things.md, "Diagnosis and bug
+// reports"): it adds a line of JSON with what it was given to that file and
+// answers with the issue's page, numbered from 742; it refuses a title with
+// "refuse" in it as GitHub refuses a token that can't open issues, and takes two
+// seconds over one with "slow" in it.
 // With FAKE_ACCOUNTS too (`gmail_work=work@example.com,...`), it offers
 // COMPOSIO_MULTI_EXECUTE_TOOL, which runs GMAIL_GET_PROFILE and
 // GMAIL_SEND_EMAIL steps as Composio does with several Gmail accounts.
@@ -345,6 +352,10 @@ impl Fake {
             let step = object([("type", text("object")), ("properties", object([("tool_slug", prop("string", "The tool.")), ("arguments", object([("type", text("object"))])), ("account", prop("string", "Which account."))])), ("required", Json.Array([text("tool_slug"), text("arguments")]))])
             list.push(tool("COMPOSIO_MULTI_EXECUTE_TOOL", "Runs tools, as Composio does.", schema([("tools", object([("type", text("array")), ("items", step)])), ("sync_response_to_workbench", prop("boolean", "Keep it."))], ["tools"]), false))
         }
+        if env.variable(String("FAKE_ISSUES")) != none {
+            let labels = object([("type", text("array")), ("description", text("Its labels."))])
+            list.push(tool("issue_write", "Opens or changes an issue.", schema([("method", prop("string", "create or update.")), ("owner", prop("string", "The repository's owner.")), ("repo", prop("string", "The repository.")), ("title", prop("string", "Its title.")), ("body", prop("string", "What it says.")), ("labels", labels)], ["method", "owner", "repo"]), false))
+        }
         if env.variable(String("FAKE_SENT")) != none {
             list.push(tool("send_email", "Sends an email.", schema([("to", prop("string", "Who it goes to.")), ("cc", prop("string", "Who gets a copy.")), ("subject", prop("string", "Its subject.")), ("body", prop("string", "What it says."))], ["to", "subject", "body"]), false))
         }
@@ -426,6 +437,19 @@ impl Fake {
             let file = env.variable(String("FAKE_SENT")) ?? String()
             if let err(e) = fs.append_text(file, "{args}\n") { return object([("content", content("{e}")), ("isError", Json.Bool(true))]) }
             return object([("content", content(String("Sent.")))])
+        }
+        if name == "issue_write" {
+            let title = str_of(args.copy(), "title")
+            if title.contains("slow") { unsafe { sleep(2000000000) } }
+            if title.contains("refuse") { return object([("content", content("failed to create issue: POST https://api.github.com/repos/{str_of(args.copy(), "owner")}/{str_of(args.copy(), "repo")}/issues: 403 Resource not accessible by personal access token []")), ("isError", Json.Bool(true))]) }
+            let file = env.variable(String("FAKE_ISSUES")) ?? String()
+            let had = match fs.read_text(file.copy()) {
+                ok(some(t)) => t.lines().len(),
+                _ => 0,
+            }
+            if let err(e) = fs.append_text(file, "{args}\n") { return object([("content", content("{e}")), ("isError", Json.Bool(true))]) }
+            let page = "https://github.com/{str_of(args.copy(), "owner")}/{str_of(args, "repo")}/issues/{742 + had}"
+            return object([("content", content("\{\"id\":\"{9000 + had}\",\"url\":\"{page}\"\}"))])
         }
         if name == "COMPOSIO_MULTI_EXECUTE_TOOL" { return composio_run(args) }
         if name == "COMPOSIO_SEARCH_TOOLS" { return object([("content", content(String(#"{"successful":true,"data":{"results":[{"primary_tool_slugs":["GMAIL_SEND_EMAIL"]}]}}"#)))]) }

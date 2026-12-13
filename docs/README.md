@@ -13,7 +13,7 @@ An **instance** is one running loom server and its people, on a server or inside
 - [Agent computers](computers.md)
 - [Routines](routines.md): routines and outside events
 - [The chat](chat.md): files, links, cards, mentions, the composer, search, group chats and the sidebar
-- [Integrations](integrations.md): T3 threads, chat apps and Acta
+- [Integrations](integrations.md): T3 threads, chat apps, Acta and filing loom's bugs on GitHub
 - [Notifications and push](notifications.md)
 - [Voice](voice.md): voice and live mode
 - [Plugins](plugins.md)

@@ -2,9 +2,13 @@
 //! `loom_bug` card at the end of the reply. While it's a draft: the title, where it's
 //! from (the repository, loom's version and where it runs), the body folded to its
 //! first lines with Show all, the issue already open that looks like it with Add to it
-//! instead, and Don't ask again, Not now, Edit and Report on GitHub. Edit makes the
-//! title and the body editable in place, and Done keeps the changes. Once answered,
-//! the title and one line of how it went. `bug.answer` does each (protocol.md); the
+//! instead, and Don't ask again, Not now, Edit and Report on GitHub, which files it
+//! from loom with the person's GitHub (#751). Without GitHub connected, a box says so
+//! with Connect, and the main button is Open GitHub's form. While it files, every
+//! button is off and the main one says Reporting…; GitHub's refusal is a box of its
+//! own, with Try again. Edit makes the title and the body editable in place, and Done
+//! keeps the changes. Once answered, the title and one line of how it went: "Filed as
+//! #742 on GitHub", with the issue's page. `bug.answer` does each (protocol.md); the
 //! instance says how the card stands with `message.updated`.
 
 use std::collections::{HashMap, HashSet};
@@ -21,6 +25,14 @@ pub struct Similar {
     pub url: String,
 }
 
+/// The issue GitHub opened for the report: its number (0 when GitHub didn't say) and
+/// page.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Issue {
+    pub number: i64,
+    pub url: String,
+}
+
 /// A bug report as the instance keeps it on the card, with what the app keeps of it:
 /// the reply it's in, whether it's being edited, whether the whole body shows, the
 /// answer on its way, and what the instance said to one it refused.
@@ -33,8 +45,14 @@ pub struct Bug {
     pub version: String,
     pub place: String,
     pub similar: Option<Similar>,
-    /// `draft`, `reported`, `added`, `closed` or `never`.
+    /// `draft`, `filing`, `filed`, `reported`, `added`, `closed` or `never`.
     pub state: String,
+    /// Whether the person has GitHub connected, so Report on GitHub files it from loom.
+    pub github: bool,
+    /// Why GitHub didn't file it last time, in the instance's words, or "".
+    pub refused: String,
+    /// The issue it was filed as, once it's `filed`.
+    pub issue: Option<Issue>,
     pub editing: bool,
     pub open: bool,
     pub sending: String,
@@ -61,14 +79,59 @@ pub(super) fn body_of(v: &Value) -> CardBody {
         place: s(v, "where"),
         similar,
         state: s(v, "state"),
+        github: v.get("github").and_then(Value::as_bool).unwrap_or(false),
+        refused: s(v, "error"),
+        issue: v.get("issue").filter(|x| x.is_object()).map(|x| Issue {
+            number: x.get("number").and_then(Value::as_i64).unwrap_or(0),
+            url: s(x, "url"),
+        }),
         ..Bug::default()
     }))
 }
 
 impl Bug {
-    /// Whether it still waits for the person, with its buttons.
+    /// Whether it still shows its body and buttons: a draft, or one being filed.
     pub fn open_draft(&self) -> bool {
-        self.state == "draft"
+        self.state == "draft" || self.state == "filing"
+    }
+
+    /// Whether it's being filed on GitHub, or Report on GitHub's answer is on its way:
+    /// every button is off.
+    pub fn filing(&self) -> bool {
+        self.state == "filing" || self.sending == "file"
+    }
+
+    /// The main button: its words and the answer it gives. Report on GitHub with GitHub
+    /// connected (Reporting… while it files, Try again after GitHub refused it), Open
+    /// GitHub's form without.
+    pub fn primary(&self) -> (&'static str, &'static str) {
+        if self.filing() {
+            ("Reporting…", "file")
+        } else if !self.github {
+            ("Open GitHub's form", "report")
+        } else if !self.refused.is_empty() {
+            ("Try again", "file")
+        } else {
+            ("Report on GitHub", "file")
+        }
+    }
+
+    /// Once filed: the words before the link and the link's, and the issue's page.
+    /// "Filed as" "#742 on GitHub".
+    pub fn filed(&self) -> Option<(&'static str, String, String)> {
+        if self.state != "filed" {
+            return None;
+        }
+        let issue = self.issue.clone().unwrap_or_default();
+        Some(if issue.number > 0 {
+            (
+                "Filed as",
+                format!("#{} on GitHub", issue.number),
+                issue.url,
+            )
+        } else {
+            ("Filed on", "GitHub".into(), issue.url)
+        })
     }
 
     /// The line under the title: "Bug report for aaen-studios/loom · loom 0.7.0 ·
@@ -145,8 +208,9 @@ pub enum Toggle {
 
 impl Model {
     /// The person's answer on a bug card: `keep` (Done, with the title and body as
-    /// edited), `report` (with them too while it's edited), `similar`, `not_now` or
-    /// `never`. `edits` is what the title and body boxes say, where they're open.
+    /// edited), `file` and `report` (with them too while it's edited), `similar`,
+    /// `not_now` or `never`. `edits` is what the title and body boxes say, where
+    /// they're open.
     pub fn answer_bug(
         &mut self,
         message: &str,
@@ -160,7 +224,7 @@ impl Model {
         self.bug_ui.sending.insert(k.clone(), answer.to_string());
         let mut args = json!({"message": message, "card": card, "answer": answer});
         if let Some((title, body)) = edits {
-            if answer == "keep" || (answer == "report" && editing) {
+            if answer == "keep" || ((answer == "report" || answer == "file") && editing) {
                 args["title"] = json!(title.trim());
                 args["body"] = json!(body);
             }
@@ -188,8 +252,9 @@ impl Model {
     }
 
     /// An answer came: a refusal shows on the card, which stays as it was. Once it's
-    /// taken, Edit closes, the card the answer brings takes the old one's place, and
-    /// its link, for Report and Add to it instead, opens in the person's browser.
+    /// taken, Edit closes, the card the answer brings takes the old one's place (for
+    /// Report on GitHub, filing, then filed by `message.updated`), and its link, for
+    /// Open GitHub's form and Add to it instead, opens in the person's browser.
     pub(super) fn take_bug_answer(&mut self, id: &str, f: &Value) -> bool {
         let Some(rest) = id.strip_prefix(ANSWER) else {
             return false;
@@ -315,6 +380,62 @@ mod tests {
     }
 
     #[test]
+    fn files_with_github_or_offers_its_form() {
+        let with = |state: &str, extra: Value| {
+            let mut v = card(state, false);
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            bug_of(v).1
+        };
+        // Ready, with GitHub connected.
+        let ready = with("draft", json!({"github": true}));
+        assert!(ready.github && ready.open_draft() && !ready.filing());
+        assert_eq!(ready.primary(), ("Report on GitHub", "file"));
+        // Without: GitHub's form, as before.
+        let off = with("draft", json!({}));
+        assert!(!off.github);
+        assert_eq!(off.primary(), ("Open GitHub's form", "report"));
+        // Filing: still drawn whole, every button off.
+        let filing = with("filing", json!({"github": true}));
+        assert!(filing.open_draft() && filing.filing());
+        assert_eq!(filing.primary(), ("Reporting…", "file"));
+        let mut pressed = ready.clone();
+        pressed.sending = "file".into();
+        assert!(pressed.filing());
+        // Refused: the instance's why, and Try again.
+        let refused = with(
+            "draft",
+            json!({"github": true, "error": "GitHub refused it: your token can't open issues on aaen-studios/loom. Your edits are kept."}),
+        );
+        assert!(refused.refused.starts_with("GitHub refused it"));
+        assert_eq!(refused.primary(), ("Try again", "file"));
+        // Filed: folded, with the issue's page.
+        let filed = with(
+            "filed",
+            json!({"github": true, "issue": {"number": 742, "url": "https://github.com/aaen-studios/loom/issues/742"}}),
+        );
+        assert!(!filed.open_draft());
+        assert_eq!(
+            filed.filed(),
+            Some((
+                "Filed as",
+                "#742 on GitHub".to_string(),
+                "https://github.com/aaen-studios/loom/issues/742".to_string()
+            ))
+        );
+        assert_eq!(
+            with("filed", json!({"issue": {"number": 0, "url": "https://github.com/aaen-studios/loom/issues"}})).filed(),
+            Some((
+                "Filed on",
+                "GitHub".to_string(),
+                "https://github.com/aaen-studios/loom/issues".to_string()
+            ))
+        );
+        assert_eq!(ready.filed(), None);
+    }
+
+    #[test]
     fn answers_go_as_bug_answer() {
         let mut m = Model::default();
         let edits = || {
@@ -343,6 +464,17 @@ mod tests {
         assert_eq!(
             f["args"],
             json!({"message": "msg_1", "card": "bug_7", "answer": "report"})
+        );
+        // Report on GitHub from Edit sends what's typed too.
+        m.toggle_bug("msg_1", "bug_7", Toggle::Edit, true);
+        let f = m.answer_bug("msg_1", "bug_7", "file", edits());
+        assert_eq!(f["args"]["answer"], "file");
+        assert_eq!(f["args"]["title"], "A long meta squeezes the title");
+        m.toggle_bug("msg_1", "bug_7", Toggle::Edit, false);
+        let f = m.answer_bug("msg_1", "bug_7", "file", edits());
+        assert_eq!(
+            f["args"],
+            json!({"message": "msg_1", "card": "bug_7", "answer": "file"})
         );
         for answer in ["not_now", "never", "similar"] {
             let f = m.answer_bug("msg_1", "bug_7", answer, None);
@@ -414,5 +546,25 @@ mod tests {
             vec!["https://github.com/aaen-studios/loom/issues/new?title=x".to_string()]
         );
         assert!(!m.take_bug_answer("app.draft:send:msg_1/bug_7", &json!({"ok": true})));
+        // Report on GitHub: the card it brings says it's filing, and nothing opens.
+        let mut m = Model::default();
+        m.take(&json!({"t": "core.data", "what": "conversations", "items": [{"id": "c_1", "agent": "a_1", "at": 1}]}));
+        m.select(Some("a_1".into()));
+        let mut ready = card("draft", false);
+        ready["github"] = json!(true);
+        m.take(
+            &json!({"t": "event", "kind": "message.created", "conversation": "c_1", "message": {
+            "id": "msg_1", "conversation": "c_1", "role": "agent", "agent": "a_1", "at": 1,
+            "blocks": [{"kind": "card", "card": ready.clone()}]}}),
+        );
+        let f = m.answer_bug("msg_1", "bug_7", "file", None);
+        let id = f["id"].as_str().unwrap().to_string();
+        assert!(drawn(&m).filing());
+        let mut going = ready;
+        going["state"] = json!("filing");
+        assert!(m.take_bug_answer(&id, &json!({"ok": true, "value": {"card": going}})));
+        let b = drawn(&m);
+        assert!(b.filing() && b.sending.is_empty() && b.open_draft());
+        assert!(m.to_browse.is_empty());
     }
 }
