@@ -10347,7 +10347,9 @@ ACTA_KEY=secret:ACTA_KEY",
             .items_center()
             .gap(px(5.0))
             .py(px(space::XS));
-        for (n, sec) in self.model.rail_parts().iter().enumerate() {
+        let parts = self.model.rail_parts();
+        let any = parts.iter().any(|sec| !sec.items.is_empty());
+        for (n, sec) in parts.iter().enumerate() {
             if n > 0 {
                 let line = div().w(px(space::L)).h(px(1.0)).bg(p.line_strong);
                 // The line over a folder's threads is where the folder is taken to drag.
@@ -10406,8 +10408,10 @@ ACTA_KEY=secret:ACTA_KEY",
                     .w_full()
                     .flex()
                     .flex_col()
-                    .justify_center()
                     .items_center()
+                    // The agents and + sit on the rail itself, with no box round them,
+                    // from its top, under the server and settings, + right after the last
+                    // of them under a short line, as each part has (#743).
                     .child(
                         div()
                             .w(px(58.))
@@ -10415,14 +10419,7 @@ ACTA_KEY=secret:ACTA_KEY",
                             .flex()
                             .flex_col()
                             .items_center()
-                            .py(px(8.))
-                            .border_1()
-                            .border_color(p.line)
-                            .shadow_sm()
-                            .rounded(px(22.))
-                            .bg(p.bg)
-                            .when(!lights, |d| d.child(self.bar_button(true, cx)))
-                            .child(div().w(px(22.)).h(px(1.)).my(px(7.)).bg(p.line))
+                            .when(!lights, |d| d.child(self.bar_button(true, cx).mb(px(10.))))
                             .child(
                                 div()
                                     .id("rail-list")
@@ -10431,7 +10428,17 @@ ACTA_KEY=secret:ACTA_KEY",
                                     .overflow_y_scroll()
                                     .child(list),
                             )
-                            .child(div().w(px(22.)).h(px(1.)).my(px(5.)).bg(p.line))
+                            .when(any, |d| {
+                                d.child(
+                                    div()
+                                        .w(px(space::L))
+                                        .h(px(1.0))
+                                        .mt(px(space::XS))
+                                        .mb(px(space::XS + 1.))
+                                        .flex_none()
+                                        .bg(p.line_strong),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("rail-add")
@@ -10439,6 +10446,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                     .aria_label("New")
                                     .cursor_pointer()
                                     .size(px(RAIL_ROW))
+                                    .flex_none()
                                     .flex()
                                     .items_center()
                                     .justify_center()
