@@ -1200,6 +1200,9 @@ pub struct Loom {
     bar_w: Option<f32>,
     /// While the left sidebar's edge is dragged: where the pointer and the width started.
     bar_drag: Option<(f32, f32)>,
+    /// How far the chat's list reaches up under the title bar, as it was last drawn: the
+    /// title bar's height, or 0 while a strip sits over the list (`chat`).
+    chat_under: f32,
     /// The sidebar, whole or a rail (rail.rs).
     bar: crate::rail::Sidebar,
     /// Whether Ctrl+F showed the search box while the prefs hide it, until it's cleared.
@@ -2536,6 +2539,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 .ok()
                 .and_then(|w| w.trim().parse().ok()),
             bar_drag: None,
+            chat_under: 0.0,
             bar: crate::rail::Sidebar::load(&data_dir()),
             search_peek: false,
             browser_keys: cx.focus_handle(),
@@ -5126,7 +5130,8 @@ ACTA_KEY=secret:ACTA_KEY",
             .into_any_element()
     }
 
-    fn active_server(&self, open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The server on screen, as its ball of yarn; a little bigger on the rail (`rail`).
+    fn active_server(&self, open: bool, rail: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
         let name = server_name(&self.model, &self.here);
         let label = format!(
@@ -5140,7 +5145,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .aria_label(label.clone())
             .relative()
             .occlude()
-            .size(px(35.))
+            .size(px(if rail { RAIL_TOOL } else { 35. }))
             .flex_none()
             .flex()
             .items_center()
@@ -5153,7 +5158,12 @@ ACTA_KEY=secret:ACTA_KEY",
                 p.hover,
                 None,
             )
-            .child(self.yarn_marked(&self.model, self.spool_state(), &name, 30.))
+            .child(self.yarn_marked(
+                &self.model,
+                self.spool_state(),
+                &name,
+                if rail { 34. } else { 30. },
+            ))
             .when(self.away.iter().any(|s| !s.model.unread.is_empty()), |d| {
                 d.child(rail_dot(p))
             })
@@ -7377,6 +7387,34 @@ ACTA_KEY=secret:ACTA_KEY",
                     cx.notify();
                 }),
             )
+    }
+
+    /// Over the rail's right edge, under the title bar: a click opens the sidebar, as Ctrl+B
+    /// does, and the edge's line darkens under the pointer.
+    fn rail_edge(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        div()
+            .id("rail-edge")
+            .role(Role::Button)
+            .aria_label("Open sidebar")
+            .absolute()
+            .top(px(layout::TITLEBAR))
+            .bottom_0()
+            .left(px(-4.0))
+            .w(px(8.0))
+            .flex()
+            .justify_center()
+            .cursor(CursorStyle::ResizeRight)
+            .occlude()
+            .group("rail-edge")
+            .tooltip(tip(BAR_OPEN))
+            .child(
+                div()
+                    .w(px(2.0))
+                    .h_full()
+                    .group_hover("rail-edge", |s| s.bg(p.line_strong)),
+            )
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_bar(window, cx)))
     }
 
     /// While the left sidebar's edge is dragged, follows the pointer anywhere in the
@@ -9961,8 +9999,8 @@ ACTA_KEY=secret:ACTA_KEY",
                     // On a Mac, after the traffic lights.
                     .pl(px(if self.lights { LIGHTS_END } else { space::S }))
                     .pr(px(space::M))
-                    .child(self.active_server(server_open, cx))
-                    .child(self.gear(settings_open, cx))
+                    .child(self.active_server(server_open, false, cx))
+                    .child(self.gear(settings_open, false, cx))
                     .children(self.update_icon(width < 230. || self.lights, cx))
                     .child(div().flex_1()),
             )
@@ -9990,7 +10028,7 @@ ACTA_KEY=secret:ACTA_KEY",
                             .h(px(56.))
                             .flex_none()
                             .px(px(14.))
-                            .child(self.bar_button(false, cx))
+                            .child(self.bar_button(cx))
                             .when(!search_shown, |d| {
                                 d.child(
                                     div().flex_1().flex().justify_end().child(
@@ -10220,22 +10258,17 @@ ACTA_KEY=secret:ACTA_KEY",
         }
     }
 
-    /// The control that collapses the sidebar to the rail (`rail` false), or opens it
-    /// from the rail: at the top of the rail, or beside a Mac's traffic lights in the
-    /// title bar. It's always there, and says what it does out to its right, in the
-    /// title bar, rather than under the pointer, over the chat.
-    fn bar_button(&self, rail: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The control that collapses the sidebar to the rail, in the sidebar's top; the
+    /// rail's edge opens it again (`rail_edge`). It says what it does out to its right,
+    /// rather than under the pointer, over the chat.
+    fn bar_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
-        let id = if rail { "bar-open" } else { "bar-collapse" };
+        let id = "bar-collapse";
         let icon = Icon::new(Ico::PanelLeft).size(px(19.));
         div()
             .id(id)
             .role(Role::Button)
-            .aria_label(if rail {
-                "Open sidebar"
-            } else {
-                "Collapse sidebar"
-            })
+            .aria_label("Collapse sidebar")
             .occlude()
             .size(px(control::ICON_SMALL))
             .flex_none()
@@ -10250,21 +10283,22 @@ ACTA_KEY=secret:ACTA_KEY",
             .children(tip_beside(
                 p,
                 &motion::hover_key(id),
-                if rail { BAR_OPEN } else { BAR_COLLAPSE }.into(),
+                BAR_COLLAPSE.into(),
                 control::ICON_SMALL,
                 control::ICON_SMALL,
             ))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_bar(window, cx)))
     }
 
-    /// The settings gear, which opens the popup on the page last open.
-    fn gear(&self, settings_open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The settings gear, which opens the popup on the page last open; a little bigger on
+    /// the rail (`rail`).
+    fn gear(&self, settings_open: bool, rail: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
         div()
             .id("settings")
             .role(Role::Button)
             .aria_label("Settings")
-            .size(px(control::ICON_LARGE))
+            .size(px(if rail { RAIL_TOOL } else { control::ICON_LARGE }))
             .flex_none()
             .flex()
             .items_center()
@@ -10282,7 +10316,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 p.hover,
                 Some((if settings_open { p.ink } else { p.ink_3 }, p.ink)),
             )
-            .child(folio::Mark::Settings.draw(18.))
+            .child(folio::Mark::Settings.draw(if rail { 20. } else { 18. }))
             .on_click(cx.listener(|this, _, _, cx| this.open(this.settings_last, cx)))
     }
 
@@ -10340,7 +10374,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         &a,
                         self.model.mood(&a.id),
                         thread::color(&a.color, p.dark),
-                        (31., 31.),
+                        (RAIL_MARK, RAIL_MARK),
                         self.model.finished_at(&a.id),
                     ))
                     .when(waiting, |d| d.child(rail_dot(p).bg(p.warn)))
@@ -10385,7 +10419,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         }),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.open_room(open.clone(), cx)))
-                    .child(self.room_mark(&r, 26.0, 14.0))
+                    .child(self.room_mark(&r, 30.0, 16.0))
                     .when(self.model.room_unread(&r.id), |d| d.child(rail_dot(p)))
                     .on_drag(
                         SideDrag::room(&r, self.room_colors(&r), p).rail(),
@@ -10417,10 +10451,11 @@ ACTA_KEY=secret:ACTA_KEY",
         })
     }
 
-    /// The sidebar collapsed: the control that opens it (beside a Mac's traffic lights,
-    /// in the title bar), then as the sidebar has them, without the hidden ones, the
-    /// pinned agents, who's waiting, the agents and group chats, and each folder's, a
-    /// short line between each part (`rail_item`).
+    /// The sidebar collapsed: from its top, as the sidebar has them, without the hidden
+    /// ones, the pinned agents, who's waiting, the agents and group chats, and each
+    /// folder's, a short line between each part (`rail_item`); at its foot, from the
+    /// bottom up, the server, settings, a short line and +. Its edge opens the sidebar
+    /// (`rail_edge`).
     fn rail(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let mut list = div()
@@ -10431,7 +10466,6 @@ ACTA_KEY=secret:ACTA_KEY",
             .gap(px(5.0))
             .py(px(space::XS));
         let parts = self.model.rail_parts();
-        let any = parts.iter().any(|sec| !sec.items.is_empty());
         for (n, sec) in parts.iter().enumerate() {
             if n > 0 {
                 let line = div().w(px(space::L)).h(px(1.0)).bg(p.line_strong);
@@ -10466,118 +10500,96 @@ ACTA_KEY=secret:ACTA_KEY",
         let server_open = self.popup.is_some_and(is_server);
         let settings_open = self.popup.is_some() && !server_open;
         let lights = self.lights;
+        // The rail's ground: on a Mac its own, from the window's top, with the lights on it.
+        let ground = if lights { p.side } else { p.bg };
+        // The agents start under the title bar, and scroll up under it, which fades them out.
+        let under = layout::TITLEBAR + if lights { space::S } else { 0.0 };
         let body = div()
             .id("rail")
             .w(px(layout::RAIL))
             .h_full()
+            .relative()
             .flex()
             .flex_col()
             .items_center()
             .child(
                 div()
-                    .h(px(layout::TITLEBAR))
-                    .pb(px(CORNER_INSET))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(3.))
-                    .child(self.active_server(server_open, cx))
-                    .child(self.gear(settings_open, cx)),
-            )
-            .child(
-                div()
+                    .id("rail-list")
                     .flex_1()
                     .min_h_0()
-                    .w_full()
+                    .w(px(RAIL_COLUMN))
+                    .overflow_y_scroll()
+                    .child(list.pt(px(under + space::XS))),
+            )
+            // The foot, from the bottom up: the server, settings, a short line, +.
+            .child(
+                div()
+                    .w(px(RAIL_COLUMN))
+                    .flex_none()
                     .flex()
                     .flex_col()
                     .items_center()
-                    // The agents and + sit on the rail itself, with no box round them,
-                    // from its top, under the server and settings, + right after the last
-                    // of them under a short line, as each part has (#743).
+                    .gap(px(4.))
+                    .pt(px(space::XS))
+                    .pb(px(space::M))
                     .child(
                         div()
-                            .w(px(58.))
-                            .max_h_full()
+                            .id("rail-add")
+                            .role(Role::Button)
+                            .aria_label("New")
+                            .cursor_pointer()
+                            .size(px(RAIL_ROW))
+                            .flex_none()
                             .flex()
-                            .flex_col()
                             .items_center()
-                            .when(!lights, |d| d.child(self.bar_button(true, cx).mb(px(10.))))
-                            .child(
-                                div()
-                                    .id("rail-list")
-                                    .w_full()
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .child(list),
-                            )
-                            .when(any, |d| {
-                                d.child(
-                                    div()
-                                        .w(px(space::L))
-                                        .h(px(1.0))
-                                        .mt(px(space::XS))
-                                        .mb(px(space::XS + 1.))
-                                        .flex_none()
-                                        .bg(p.line_strong),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .id("rail-add")
-                                    .role(Role::Button)
-                                    .aria_label("New")
-                                    .cursor_pointer()
-                                    .size(px(RAIL_ROW))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .text_color(p.ink_2)
-                                    .soft_hover(transparent_black(), p.hover, None)
-                                    .child(Icon::new(Ico::Plus).size(px(19.)))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                                            this.open_ctx(e.position, Ctx::Agents, cx)
-                                        }),
-                                    ),
+                            .justify_center()
+                            .rounded_full()
+                            .text_color(p.ink_2)
+                            .soft_hover(transparent_black(), p.hover, None)
+                            .child(Icon::new(Ico::Plus).size(px(22.)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                                    this.open_ctx(e.position, Ctx::Agents, cx)
+                                }),
                             ),
-                    ),
+                    )
+                    .child(
+                        div()
+                            .w(px(space::L))
+                            .h(px(1.0))
+                            .my(px(space::XS))
+                            .flex_none()
+                            .bg(p.line_strong),
+                    )
+                    .child(self.gear(settings_open, true, cx))
+                    .child(self.active_server(server_open, true, cx)),
             )
-            .pb(px(layout::TITLEBAR));
+            // The title bar's part over the rail: it drags the window, and the agents
+            // pass under it.
+            .child(
+                div()
+                    .id("rail-top")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(layout::TITLEBAR))
+                    .occlude()
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(under_fade(ground)),
+            );
         if !lights {
             return div().h_full().child(body);
         }
-        // A Mac's traffic lights reach past the rail, so the title bar crosses the window
-        // over it, as a Mac's does when its sidebar is put away, with the lights and the
-        // control at its start, and the rail begins under it, level with the chat.
+        // On a Mac the rail runs from the window's top, its edge a line, with the traffic
+        // lights over it, as a Mac's sidebar does.
         div()
             .size_full()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .id("rail-lights")
-                    .window_control_area(WindowControlArea::Drag)
-                    .w_full()
-                    .h(px(layout::TITLEBAR))
-                    .flex_none()
-                    .bg(p.bg)
-                    .border_b_1()
-                    .border_color(p.line),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .bg(p.side)
-                    .border_r_1()
-                    .border_color(p.line)
-                    .child(body),
-            )
+            .bg(ground)
+            .border_r_1()
+            .border_color(p.line)
+            .child(body)
     }
 
     // --- The update icon (core/updates.calx decides; this draws it) ---
@@ -11430,11 +11442,8 @@ ACTA_KEY=secret:ACTA_KEY",
         } else {
             WINDOW_BUTTONS
         };
-        // Where it starts: on a Mac beside the rail, past the lights, the control that
-        // opens the sidebar and its own short padding (`render`).
-        let start = if railed && self.lights {
-            LIGHTS_PAD + control::ICON_SMALL + space::XS
-        } else if cfg!(target_os = "macos") && window.is_fullscreen() {
+        // Where it starts, beside the rail as beside the whole sidebar (`render`).
+        let start = if cfg!(target_os = "macos") && window.is_fullscreen() {
             // GPUI Kit's bar pads its start in full screen.
             0.75 * window.rem_size().as_f32() + space::L
         } else {
@@ -15030,6 +15039,14 @@ ACTA_KEY=secret:ACTA_KEY",
                     },
             ),
         };
+        // With nothing over the list, it reaches up under the title bar, which fades it
+        // out as it scrolls up past the header (`title_over`).
+        let under = if strip.is_none() && self.live_header.is_none() {
+            layout::TITLEBAR
+        } else {
+            0.0
+        };
+        self.chat_under = under;
         let inputs = ChatInputs {
             rows,
             rows_gen: self.rows_gen,
@@ -15049,6 +15066,7 @@ ACTA_KEY=secret:ACTA_KEY",
             width: self.chat_width(window),
             p,
             pad,
+            under,
             hold,
             hold_keys,
             lit: self.lit.clone(),
@@ -15497,18 +15515,21 @@ ACTA_KEY=secret:ACTA_KEY",
                             .flex_1()
                             .min_h_0()
                             .relative()
-                            // Where the list is, with its scrollbar: the primary button
-                            // down there holds off rows that would move under it
-                            // (`pointer_catcher`, `rebuild_rows`).
+                            // Up under the title bar, which is drawn over it (`title_over`).
+                            .mt(px(-under))
+                            // Where the list is, with its scrollbar, below the title bar:
+                            // the primary button down there holds off rows that would
+                            // move under it (`pointer_catcher`, `rebuild_rows`).
                             .child(
                                 canvas(
                                     move |bounds, _, _| list_at.set(Some(bounds)),
                                     |_, _, _, _| {},
                                 )
                                 .absolute()
-                                .top_0()
+                                .top(px(under))
                                 .left_0()
-                                .size_full(),
+                                .right_0()
+                                .bottom_0(),
                             )
                             // The middle button scrolls the chat, as in a browser.
                             .on_mouse_down(
@@ -15528,7 +15549,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                 d.child(
                                     div()
                                         .absolute()
-                                        .top(px(space::XS))
+                                        .top(px(under + space::XS))
                                         .left_0()
                                         .right_0()
                                         .flex()
@@ -20688,13 +20709,31 @@ ACTA_KEY=secret:ACTA_KEY",
     /// own minimise, maximise and close. On Windows they're the system's hit areas, so
     /// they behave as the system's do, Snap layouts and all. macOS keeps its traffic
     /// lights, through GPUI Kit's bar.
+    /// The title bar over the main column, drawn after it: the chat's list passes under it
+    /// (`chat_under`), hidden behind the header and fading out towards its foot, and a
+    /// click on it never reaches what's under it.
+    fn title_over(&self, window: &Window, content: Div) -> Div {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(layout::TITLEBAR))
+            .flex()
+            .flex_col()
+            .occlude()
+            .child(under_fade(self.p.bg))
+            .child(self.title_bar(window, content, transparent_black()))
+    }
+
+    /// The window's title bar, with no ground of its own: what's behind it shows.
     fn title_bar(&self, window: &Window, content: Div, line: Hsla) -> AnyElement {
         let p = self.p;
         if cfg!(target_os = "macos") {
             return TitleBar::new()
                 .h(px(layout::TITLEBAR))
                 .pl(px(0.0))
-                .bg(p.bg)
+                .bg(transparent_black())
                 .border_color(line)
                 .child(content)
                 .into_any_element();
@@ -20734,7 +20773,6 @@ ACTA_KEY=secret:ACTA_KEY",
             .flex_none()
             .flex()
             .items_center()
-            .bg(p.bg)
             .border_b_1()
             .border_color(line)
             .child(
@@ -24547,8 +24585,16 @@ ACTA_KEY=secret:ACTA_KEY",
         match at {
             Some(ix) => {
                 self.jumping = None;
+                // Its top lands at the title bar's foot, not under it.
+                let under = self.chat_under;
                 self.scroller.update(cx, |s, cx| {
-                    s.scroll_to_item(ix, cx);
+                    s.scroll_to_offset(
+                        ListOffset {
+                            item_ix: ix,
+                            offset_in_item: px(-under),
+                        },
+                        cx,
+                    );
                 });
                 // A find's match is marked in it already.
                 if std::mem::take(&mut self.jump_quiet) {
@@ -33620,6 +33666,25 @@ fn rail_dot(p: Palette) -> Div {
         .bg(p.ink)
 }
 
+/// What a list passing under the title bar is seen through: `ground`, solid behind what's
+/// in the title bar, then fading out to the title bar's foot.
+fn under_fade(ground: Hsla) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(layout::TITLEBAR))
+        .flex()
+        .flex_col()
+        .child(div().h(px(UNDER_SOLID)).flex_none().bg(ground))
+        .child(div().flex_1().bg(linear_gradient(
+            180.,
+            linear_color_stop(ground, 0.),
+            linear_color_stop(ground.opacity(0.), 1.),
+        )))
+}
+
 /// A secluded agent's lock on its tile in the collapsed sidebar: a small round badge on
 /// the bottom right corner, on `bg`, the tile's own colour.
 fn rail_lock(p: Palette, bg: Hsla) -> Div {
@@ -35088,29 +35153,15 @@ impl Render for Loom {
         // The star card comes up at the whole sidebar's foot, not beside the rail.
         self.star_room = !railed;
         self.lights = cfg!(target_os = "macos") && !lights_gone(window);
-        // Beside the rail, a Mac's traffic lights reach past it, so the title bar has the
-        // control that opens the sidebar after them, its icon where the knot is in the
-        // whole sidebar, and then the header.
+        // Beside the rail the header starts where it starts beside the whole sidebar: the
+        // rail's edge opens the sidebar (`rail_edge`), so nothing sits after the lights.
         let room = self.header_room(ww, railed, window);
-        let head = if focused {
+        let header = if focused {
             div().flex_1()
         } else if live {
             self.live_header()
         } else {
             self.header(room, railed, window, cx)
-        };
-        let header = if railed && self.lights {
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .items_center()
-                .pl(px(LIGHTS_PAD))
-                .child(self.bar_button(true, cx))
-                .child(head.pl(px(space::XS)))
-        } else {
-            head
         };
         // Drawn last, over the sheet that takes the pointer while it's open.
         // From a right-click in the sidebar, it opens at the pointer instead.
@@ -35171,11 +35222,15 @@ impl Render for Loom {
                     .flex()
                     .flex_col()
                     .relative()
-                    .child(self.title_bar(window, header, transparent_black()))
+                    // The title bar's room; the title bar itself is drawn over the chat,
+                    // whose list passes under it (`title_over`).
+                    .child(div().h(px(layout::TITLEBAR)).flex_none())
                     .child(main)
+                    .child(self.title_over(window, header))
                     .when(!railed && !drawer && !live && !focused, |d| {
                         d.child(self.bar_edge(whole_w, cx))
                     })
+                    .when(railed && !live && !focused, |d| d.child(self.rail_edge(cx)))
                     .when_some(menu, |d, m| d.child(m))
                     .when_some(beside, |d, c| d.child(c)),
             )
@@ -35837,9 +35892,10 @@ pub(crate) const LIGHTS: (f32, f32) = (16.0, 17.0);
 const LIGHTS_END: f32 = LIGHTS.0 + 60.0 + LIGHTS.0;
 /// How wide a small icon is drawn, in its button.
 const ICON_GLYPH: f32 = 14.0;
-/// Beside the rail on a Mac, the room before the control that opens the sidebar, so its
-/// icon is where the knot is in the whole sidebar.
-const LIGHTS_PAD: f32 = LIGHTS_END - (control::ICON_SMALL - ICON_GLYPH) / 2.0 - layout::RAIL;
+/// On a Mac, the room before onboarding's Back in the title bar, so its icon is where the
+/// knot is in the whole sidebar. It was measured beside the rail when that was 88 wide,
+/// and stays put now that the rail is wider.
+const LIGHTS_PAD: f32 = LIGHTS_END - (control::ICON_SMALL - ICON_GLYPH) / 2.0 - 88.0;
 /// How wide an extra-small icon is drawn, as a chevron.
 const CHEVRON: f32 = 12.0;
 /// The sound chip's level bars: four, each this wide and this tall at most, this far
@@ -35857,6 +35913,9 @@ const BRAIN_GAP: f32 = space::XS + 2.0;
 /// this wide, 2 apart, with `space::S` either side of the three.
 const CORNER_CENTER: f32 = 24.;
 const CORNER_INSET: f32 = layout::TITLEBAR - 2. * CORNER_CENTER;
+/// How far down the title bar a list passing under it is hidden outright, past what's in
+/// the title bar; below that it fades in, to the title bar's foot (`under_fade`).
+const UNDER_SOLID: f32 = 2. * CORNER_CENTER;
 const WINDOW_BUTTON: f32 = 28.;
 const WINDOW_BUTTONS: f32 = 3. * WINDOW_BUTTON + 13. + space::S;
 
@@ -35926,7 +35985,13 @@ fn tip_beside(
 const TIP_WAIT: f32 = 1.2;
 
 /// An agent's square on the rail.
-const RAIL_ROW: f32 = 42.0;
+const RAIL_ROW: f32 = 50.0;
+/// How big an agent's thread or picture is drawn on its tile on the rail.
+const RAIL_MARK: f32 = 37.0;
+/// How wide the rail's column of tiles is, centred on the rail.
+const RAIL_COLUMN: f32 = 64.0;
+/// The settings gear and the server at the rail's foot.
+const RAIL_TOOL: f32 = 40.0;
 const UPDATE_WIDTH: f32 = 90.;
 /// A pinned agent's tile: three across the sidebar, inside its sides, a little apart.
 const TILE: f32 = ((layout::SIDEBAR - 2.0 * space::S - 2.0 * space::XS) / 3.0) as i32 as f32;
@@ -36637,6 +36702,9 @@ struct ChatInputs {
     width: f32,
     p: Palette,
     pad: Option<f32>,
+    /// How far the list reaches up under the title bar (`Loom::chat_under`): its first
+    /// row starts that much further down, and pages in it stop at the title bar's foot.
+    under: f32,
     /// Allow held on a risky question, and the one a plain click said to hold (`Model::hold_shown`).
     hold: HoldShown,
     /// The focus each risky question's Allow takes (`Loom::hold_keys`).
@@ -36974,7 +37042,7 @@ impl Render for ChatList {
         crate::perf::count("list");
         let up = self.scroller.read(cx).is_scrolled_up();
         let came = self.came_since(&i.rows, up);
-        let (p, tint) = (i.p, i.tint);
+        let (p, tint, under) = (i.p, i.tint, i.under);
         // While it's scrolled up, the list's fade, 3 rem, and the jump button over it
         // are drawn over its bottom, which a page's web view mustn't cover.
         let cut = if up {
@@ -36985,15 +37053,17 @@ impl Render for ChatList {
         div()
             .size_full()
             .relative()
+            // A page's web view stops at the title bar's foot, which the list passes under.
             .child(
                 canvas(
                     move |bounds, _, _| crate::inline_page::chat_view(bounds, cut),
                     |_, _, _, _| {},
                 )
                 .absolute()
-                .top_0()
+                .top(px(under))
                 .left_0()
-                .size_full(),
+                .right_0()
+                .bottom_0(),
             )
             .child(
                 chat_list(
@@ -37288,6 +37358,7 @@ fn chat_list(
         width,
         p,
         pad,
+        under,
         hold,
         hold_keys,
         lit,
@@ -37561,11 +37632,17 @@ fn chat_list(
     })
     .with_row_style(StyleRefinement::default().pb(px(0.0)))
     .with_bottom_fade(p.bg)
-    // The last message scrolls up clear of the small browser window.
-    .when_some(pad, |l, pad| {
+    .with_list_style({
         let mut s = StyleRefinement::default();
-        s.padding.bottom = Some(px(pad).into());
-        l.with_list_style(s)
+        // Under the title bar the first row starts clear of it, with the list's own 8 over it.
+        if under > 0.0 {
+            s.padding.top = Some(px(under + 8.0).into());
+        }
+        // The last message scrolls up clear of the small browser window.
+        if let Some(pad) = pad {
+            s.padding.bottom = Some(px(pad).into());
+        }
+        s
     })
 }
 
