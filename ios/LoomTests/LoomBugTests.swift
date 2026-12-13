@@ -57,6 +57,29 @@ import Testing
         #expect(bug("never").status == "Not reported · Won't ask again")
     }
 
+    @Test func filesWithGitHubOrOffersItsForm() {
+        func with(_ state: String, _ extra: [String: JSON]) -> LoomBug {
+            LoomBug(reply(state, extra: extra)["blocks"].array[0]["card"])
+        }
+        let ready = with("draft", ["github": true])
+        #expect(ready.isOpen && ready.primary(sending: false).label == "Report on GitHub" && ready.primary(sending: false).answer == "file")
+        #expect(ready.primary(sending: true).label == "Reporting…")
+        #expect(with("draft", [:]).primary(sending: false).answer == "report" && with("draft", [:]).primary(sending: false).label == "Open GitHub's form")
+        let filing = with("filing", ["github": true])
+        #expect(filing.isOpen && filing.primary(sending: false).label == "Reporting…")
+        let refused = with("draft", ["github": true, "error": "GitHub refused it: your token can't open issues on aaen-studios/loom. Your edits are kept."])
+        #expect(refused.refused.hasPrefix("GitHub refused it") && refused.primary(sending: false).label == "Try again" && refused.primary(sending: false).answer == "file")
+        let filed = with("filed", ["github": true, "issue": ["number": 742, "url": "https://github.com/aaen-studios/loom/issues/742"]])
+        #expect(!filed.isOpen && filed.status == nil)
+        #expect(filed.filed?.before == "Filed as" && filed.filed?.link == "#742 on GitHub" && filed.filed?.url == "https://github.com/aaen-studios/loom/issues/742")
+        #expect(ready.filed == nil)
+        #expect(m(file: true)["args"] == ["message": "msg_9", "card": "bug_7", "answer": "file", "title": "T", "body": "B"])
+    }
+
+    func m(file: Bool) -> JSON {
+        caughtUp().answerBug(message: "msg_9", card: "bug_7", answer: "file", title: "T", body: "B")
+    }
+
     @Test func answersGoAsBugAnswer() {
         let m = caughtUp()
         let keep = m.answerBug(message: "msg_9", card: "bug_7", answer: "keep", title: "New title", body: "New body")
