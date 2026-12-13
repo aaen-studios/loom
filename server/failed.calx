@@ -47,6 +47,24 @@ pub fn kind_of(status: String, error: String) -> str {
     return "other"
 }
 
+// Whether `error` says only that the model ended its turn with nothing to say,
+// as Devin's program does ("The model ended its turn without a response. Send
+// a message to continue.").
+pub fn said_nothing(error: String) -> bool {
+    let m = error.to_lower_root()
+    if m.contains("ended its turn without") { return true }
+    return m.contains("model") and (m.contains("without a response") or m.contains("empty response"))
+}
+
+// Whether a turn that ended `status` with `error` ended well after all: one
+// loom started with a lead's workers' notes (`from_workers`), which says
+// nothing when nothing in them is new to the person (docs/agents.md, "What
+// workers tell the lead"), even where its program calls saying nothing an
+// error (#744). A turn answering the person that says nothing still failed.
+pub fn quiet_after_all(from_workers: bool, status: String, error: String) -> bool {
+    return from_workers and status == "failed" and said_nothing(error)
+}
+
 // The card's one line, by its kind, `program` as the chat names it. A reason
 // loom wrote itself, which already says what to do, is kept as it is.
 pub fn line_of(kind: str, program: String, error: String) -> String {
@@ -202,6 +220,18 @@ fn failures_are_told_apart() {
     assert(kind_of(String("limit"), String()) == "limit")
     assert(kind_of(String("limit"), String("The tokens the owner shares for this agent program are used up today.")) == "usage")
     assert(kind_of(String("failed"), String()) == "other")
+}
+
+@test
+fn a_workers_turn_may_say_nothing() {
+    let empty = String("The model ended its turn without a response. Send a message to continue.")
+    assert(said_nothing(empty.copy()) and said_nothing(String("Model returned an empty response")))
+    assert(not said_nothing(String("The server closed the connection without a response")) and not said_nothing(String("the fake agent failed")) and not said_nothing(String()))
+    // A turn with the workers' notes that says nothing ended well (#744)...
+    assert(quiet_after_all(true, String("failed"), empty.copy()))
+    // ...and one answering the person didn't, nor one with the notes that failed otherwise.
+    assert(not quiet_after_all(false, String("failed"), empty.copy()))
+    assert(not quiet_after_all(true, String("failed"), String("API Error: 529 Overloaded")) and not quiet_after_all(true, String("limit"), empty))
 }
 
 @test

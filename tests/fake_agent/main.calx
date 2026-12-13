@@ -153,7 +153,9 @@ module tests.fake_agent.main
 //
 // A prompt of only a `[loom: From your workers: ...]` block, a Background mode
 // lead's inbox, says its notes back in one message, "From workers: " and each
-// note's line after it, joined with " | ". MOVED_WORKER in a prompt is the
+// note's line after it, joined with " | ", or, when every note says
+// NOTHING_NEW, fails as Devin's program does when its model says nothing
+// ("The model ended its turn without a response. ..."). MOVED_WORKER in a prompt is the
 // worker a `[loom: ...]` block with it says loom moved the lead's turn to ("as
 // worker w_N"), so a test's message can pass itself on with tell_worker.
 //
@@ -1932,12 +1934,19 @@ fn text_of(j: Json, key: str) -> String {
 // ago the program started). Each pick reports 12 tokens, and with
 // "USAGE:USED/SIZE" in the message, its session's context (/usage USED SIZE).
 // What a lead says of its workers' notes: "/say From workers: " and each
-// note's line ("- w_1, \"job\", is done: ..."), joined with " | ".
+// note's line ("- w_1, \"job\", is done: ..."), joined with " | ". Notes that
+// all say NOTHING_NEW leave it nothing to say: it ends its turn as Devin's
+// program does when its model says nothing, with an error saying so (#744).
 fn workers_said(context: String) -> String {
     var lines = List<String>()
+    var fresh = false
     for line in context.split("\n") {
-        if line.starts_with("- w_") { lines.push(line[2..].copy()) }
+        if line.starts_with("- w_") {
+            lines.push(line[2..].copy())
+            if not line.contains("NOTHING_NEW") { fresh = true }
+        }
     }
+    if lines.len() > 0 and not fresh { return String("/fail The model ended its turn without a response. Send a message to continue.") }
     return "/say From workers: {lines.join(" | ")}"
 }
 
