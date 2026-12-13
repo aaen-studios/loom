@@ -13,9 +13,10 @@ module core.control
 // pauses it, and its actions wait for Resume. The app draws the ring round
 // what the agent has (`core.control`), and reaches the system; everything
 // decided is here.
+import std.env
 import std.json.{Json}
 import shared.obj.{Obj, at, bool_at, int_at, str_at}
-import shared.control.{START}
+import shared.control.{ON_A_MAC, START}
 
 // The picture of the screen the agent gets, which its x and y are in: the main
 // screen, made smaller to fit, keeping its shape.
@@ -53,6 +54,7 @@ struct Step {
 
 pub struct Control {
     pub can: bool    // whether the app drives this system's mouse and keys
+    pub mac: bool    // whether this is a Mac, whose own say over them the agent is told of
     held: Held?
     steps: List<Step>    // the first is going; the rest wait their turn
     screen_w: i64
@@ -63,7 +65,7 @@ pub struct Control {
 
 impl Control {
     pub fn new(can: bool) -> Control {
-        return Control { can: can, held: none, steps: List<Step>(), screen_w: 0, screen_h: 0, changed: false, stopped: (String(), String()) }
+        return Control { can: can, mac: env.os() == "macos", held: none, steps: List<Step>(), screen_w: 0, screen_h: 0, changed: false, stopped: (String(), String()) }
     }
 
     /// Who has the mouse and keys, for the device frame: `{agent, app, paused}`,
@@ -166,7 +168,7 @@ impl Control {
     // What follows the app's answer `f` to step `s`.
     fn step_answered(mut self, s: own Step, f: Json, now_ms: i64) -> Next {
         let worked = bool_at(f.copy(), "ok") ?? false
-        if not worked { return Next.Done(refused(s.call.copy(), str_at(f, "output") ?? String("This PC couldn't do it."))) }
+        if not worked { return Next.Done(refused(s.call.copy(), on_mac(str_at(f, "output") ?? String("This PC couldn't do it."), self.mac))) }
         self.screen_of(at(f.copy(), "screen"))
         if s.stage == "windows" {
             let (app, app_name, window, why) = app_of(str_at(s.args.copy(), "app") ?? String(), at(f, "windows"))
@@ -207,7 +209,7 @@ impl Control {
             let window = str_at(focus.copy(), "window") ?? String()
             if window.len() > 0 and (held.app.len() == 0 or str_at(focus, "app") == some(held.app.copy())) { held.window = window }
         }
-        let told = if s.tool == START { started(app_name.copy(), pw, ph) } else { "{told_of(s.tool.copy(), s.args.copy())}{if str_at(f.copy(), "image") != none { " The picture is {pw} × {ph}: give x and y in it." } else { "" }}" }
+        let told = if s.tool == START { on_mac(started(app_name.copy(), pw, ph), self.mac) } else { "{told_of(s.tool.copy(), s.args.copy())}{if str_at(f.copy(), "image") != none { " The picture is {pw} × {ph}: give x and y in it." } else { "" }}" }
         var r = Obj.new().s("t", String("device.result")).s("call", s.call.copy()).b("ok", true).s("output", told)
         if let image = str_at(f.copy(), "image") { r = r.s("image", image).s("mime", str_at(f, "mime") ?? String("image/jpeg")) }
         return Next.Done(r.done())
@@ -375,6 +377,13 @@ pub fn on_screen(v: i64, view: i64, screen: i64) -> i64 {
 fn started(app_name: String, pw: i64, ph: i64) -> String {
     let what = if app_name.len() > 0 { "in {app_name} on this PC: only its windows take your clicks and keys, and a click elsewhere, a key while another app has the focus, or the taskbar or the desktop isn't sent. To use the rest of the PC, ask again with use_device tool control without app" } else { String("on all of this PC") }
     return "You have the mouse and keys {what}. They're yours until your turn ends, you give them back (tool release), or your person stops you; they see a ring round what you use, and a click or a key of theirs pauses you until they press Resume. This is the main screen; the picture is {pw} × {ph}: give x and y in it."
+}
+
+// `said`, and on a Mac what macOS itself asks for, so an agent that took the
+// mouse and keys, or couldn't, can name that blocker (#749).
+fn on_mac(said: own String, mac: bool) -> String {
+    if not mac { return said }
+    return "{said} {ON_A_MAC}"
 }
 
 // What an action did, in the agent's own numbers.
@@ -710,6 +719,24 @@ fn an_app_is_found_by_its_name_and_its_windows_hold_it() {
     assert((outside(excel.copy(), String("Excel"), on_bar, Json.Null, false) ?? String()).starts_with("That's on the taskbar"))
     assert((outside(excel.copy(), String("Excel"), Json.Array(List<Json>()), Obj.new().s("app", String("msedge.exe")).s("name", String("Microsoft Edge")).done(), true) ?? String()).starts_with("Microsoft Edge has the focus"))
     assert(outside(String(), String(), on_excel, Json.Null, true) == none)
+}
+
+@test
+fn on_a_mac_the_agent_hears_what_macos_asks_for() {
+    var c = Control.new(true)
+    c.mac = true
+    _ = c.call(String("tc_1"), String("a_1"), String(START), Obj.new().s("app", String("Safari")).done(), 1000)
+    // The app couldn't list the windows: the agent hears why, and macOS's part.
+    let failed = c.answered(Obj.new().s("call", String("tc_1/windows")).b("ok", false).s("output", String("The windows can't be listed.")).done(), 1001) ?? List<Json>()
+    let why = str_at(failed[0].copy(), "output") ?? String()
+    assert(why.starts_with("The windows can't be listed.") and why.contains("Screen Recording") and why.contains("Accessibility") and not why.contains("only your own computer"))
+    // Taken: it's told too, so a blank picture or a click that does nothing is named.
+    _ = c.call(String("tc_2"), String("a_1"), String(START), Json.Null, 1002)
+    _ = c.answered(Obj.new().s("call", String("tc_2/windows")).b("ok", true).j("screen", size(1440, 900)).j("windows", Json.Array(List<Json>())).done(), 1003)
+    let taken = c.answered(Obj.new().s("call", String("tc_2/act")).b("ok", true).s("image", String("/9j/")).done(), 1004) ?? List<Json>()
+    assert((str_at(taken[0].copy(), "output") ?? String()).contains("on all of this PC") and (str_at(taken[0].copy(), "output") ?? String()).contains("System Settings → Privacy & Security"))
+    // Elsewhere, not a word of it.
+    assert(on_mac(String("Clicked."), false) == "Clicked.")
 }
 
 @test
