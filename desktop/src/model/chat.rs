@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use serde_json::{json, Value};
 
 use super::popup::{self, Dot, Pane, Shows};
-use super::{now_ms, s, tokens_short, Message, Model};
+use super::{now_ms, s, Budget, Message, Model};
 
 /// A place's id for the person's direct messages with the bot.
 pub const DM: &str = "dm";
@@ -193,8 +193,9 @@ pub struct Place {
     pub loom: String,
     pub people: Vec<Who>,
     pub everyone: Everyone,
-    /// The tokens others' asks may use there in a day, and what they've used today.
-    pub budget: i64,
+    /// The tokens others' asks may use there in a day, no limit, none (0) or a
+    /// number, and what they've used today.
+    pub budget: Budget,
     pub used: i64,
     pub error: String,
     /// `group` for a Telegram group, called by its title.
@@ -228,7 +229,10 @@ impl Place {
                 .map(|a| a.iter().filter_map(Who::of).collect())
                 .unwrap_or_default(),
             everyone: Everyone::of(&s(v, "everyone")),
-            budget: v.get("budget").and_then(Value::as_i64).unwrap_or(0),
+            budget: v
+                .get("budget")
+                .and_then(Budget::of)
+                .unwrap_or(Budget::Tokens(0)),
             used: v.get("used").and_then(Value::as_i64).unwrap_or(0),
             error: s(v, "error"),
             kind: s(v, "kind"),
@@ -547,16 +551,21 @@ pub enum Menu {
     Budget,
 }
 
-/// Tokens a day's choices, as the menu has them.
-pub const BUDGETS: [i64; 6] = [0, 50_000, 100_000, 200_000, 500_000, 1_000_000];
+/// Tokens a day's choices, as the menu has them: No limit at the top, apart from
+/// None, which is that others' asks may use nothing.
+pub const BUDGETS: [Budget; 7] = [
+    Budget::NoLimit,
+    Budget::Tokens(0),
+    Budget::Tokens(50_000),
+    Budget::Tokens(100_000),
+    Budget::Tokens(200_000),
+    Budget::Tokens(500_000),
+    Budget::Tokens(1_000_000),
+];
 
-/// A day's tokens as the place's page says them: None, 200k, 1M.
-pub fn budget_words(n: i64) -> String {
-    if n <= 0 {
-        "None".into()
-    } else {
-        tokens_short(n)
-    }
+/// A day's tokens as the place's page says them: No limit, None, 200k, 1M.
+pub fn budget_words(b: Budget) -> String {
+    b.words()
 }
 
 /// The channels Add offers: each server's not linked yet, by its name, and whether the
@@ -1198,8 +1207,8 @@ impl Model {
         })
     }
 
-    pub fn chat_set_budget(&mut self, id: &str, budget: i64) -> Option<Value> {
-        self.chat_place(id, json!({"budget": budget}), |p| p.budget = budget)
+    pub fn chat_set_budget(&mut self, id: &str, budget: Budget) -> Option<Value> {
+        self.chat_place(id, json!({"budget": budget.json()}), |p| p.budget = budget)
     }
 
     /// The places as rows of the list, in its order.
@@ -1379,7 +1388,7 @@ mod tests {
         assert_eq!(mc.title(), "#mc-admins");
         assert_eq!(mc.link(), "https://discord.com/channels/77/501");
         assert_eq!(mc.everyone, Everyone::Reads);
-        assert_eq!((mc.budget, mc.used), (200_000, 41_000));
+        assert_eq!((mc.budget, mc.used), (Budget::Tokens(200_000), 41_000));
         assert_eq!(mc.people[0].shown(), "ola_mc");
         assert_eq!(c.places[0].title(), "Direct messages");
         assert!(c.set_up());
@@ -1570,11 +1579,14 @@ mod tests {
         assert_eq!(loom, ["Whoever fits", "Casper", "Bugbot"]);
         let f = m.chat_set_everyone("501", Everyone::Ignored).unwrap();
         assert_eq!(f["args"]["place"]["everyone"], "ignored");
-        let f = m.chat_set_budget("501", 500_000).unwrap();
+        let f = m.chat_set_budget("501", Budget::Tokens(500_000)).unwrap();
         assert_eq!(f["args"]["place"]["budget"], 500_000);
-        assert_eq!(place(&m).budget, 500_000);
+        assert_eq!(place(&m).budget, Budget::Tokens(500_000));
+        let f = m.chat_set_budget("501", Budget::NoLimit).unwrap();
+        assert_eq!(f["args"]["place"]["budget"], "none");
+        assert_eq!(place(&m).budget, Budget::NoLimit);
         // A place that isn't there changes nothing.
-        assert!(m.chat_set_budget("nope", 1).is_none());
+        assert!(m.chat_set_budget("nope", Budget::Tokens(1)).is_none());
     }
 
     #[test]
@@ -1676,9 +1688,14 @@ mod tests {
 
     #[test]
     fn a_days_tokens_are_short() {
-        assert_eq!(budget_words(0), "None");
-        assert_eq!(budget_words(200_000), "200k");
-        assert_eq!(budget_words(1_000_000), "1M");
+        assert_eq!(budget_words(Budget::NoLimit), "No limit");
+        assert_eq!(budget_words(Budget::Tokens(0)), "None");
+        assert_eq!(budget_words(Budget::Tokens(200_000)), "200k");
+        assert_eq!(budget_words(Budget::Tokens(1_000_000)), "1M");
+        // No limit is at the top, apart from None.
+        assert_eq!(BUDGETS[0], Budget::NoLimit);
+        assert_eq!(BUDGETS[1], Budget::Tokens(0));
+        assert_eq!(Budget::of(&json!("none")), Some(Budget::NoLimit));
     }
 
     #[test]

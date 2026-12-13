@@ -100,7 +100,7 @@ In loom 0.6.1, an agent can be an assistant that's never busy (LOO-512). Backgro
 ### Limits
 
 - **At most 3 workers at once** for an agent, which the person can set from 1 to 5. A `start_worker` past it is refused, saying so, and the lead waits or stops one.
-- **A daily budget** of tokens across an agent's workers, 1,000,000 until the person sets another (10,000 to 1,000,000,000), counted from the start of the day in UTC. Past it, no worker starts until the next day, and the lead says so. A member's workers count toward what the owner shares with them, as their turns do.
+- **A daily budget** of tokens across an agent's workers, if the person sets one: No limit until they pick Limit and give a number from 10,000 to 1,000,000,000, for the agent or in the defaults, counted from the start of the day in UTC. Past it, no worker starts until the next day, and the lead says so. With no limit, the day's tokens are still counted and shown. A member's workers count toward what the owner shares with them, as their turns do.
 - **Workers follow the lead's permission mode and the person's rules.** A risky action still comes to the person as a card, in the lead's chat, naming the worker.
 
 ### What the person sees

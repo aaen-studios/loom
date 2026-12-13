@@ -43,6 +43,8 @@ pub const PERMISSIONS: i64 = 310043069504
 pub const SAY_MOST: usize = 2000
 /// The tokens others' asks may use in a place in a day, until the person sets it.
 pub const BUDGET: i64 = 200000
+/// A place's `budget` when others' asks there have no limit: 0 is that they may use nothing.
+pub const NO_LIMIT: str = "none"
 /// How long a link code is good for, in ms.
 pub const CODE_MS: i64 = 600000
 /// How often a working message is edited with the step it's on, at most, in ms.
@@ -255,12 +257,12 @@ pub fn place_put_in(app: String, old: Json, given: Json, agents: List<String>, g
     if people.len() > PEOPLE_MOST { return (Json.Null, "A place lets at most {PEOPLE_MOST} people ask.") }
     let everyone = str_at(given.copy(), "everyone") ?? str_at(old.copy(), "everyone") ?? String("reads")
     if everyone != "reads" and everyone != "ignored" { return (Json.Null, String("everyone is reads or ignored.")) }
-    let budget = int_at(given.copy(), "budget") ?? int_at(old.copy(), "budget") ?? BUDGET
-    if budget < 0 or budget > 1000000000 { return (Json.Null, String("budget is the tokens others' asks may use there in a day, from 0 to 1,000,000,000.")) }
+    let budget = if at(given.copy(), "budget") != Json.Null { at(given.copy(), "budget") } else if at(old.copy(), "budget") != Json.Null { at(old.copy(), "budget") } else { Json.Int(BUDGET) }
+    if not budget_ok(budget.copy()) { return (Json.Null, String("budget is the tokens others' asks may use there in a day, from 0 to 1,000,000,000, or \"none\" for no limit.")) }
     var o = Obj.new().s("id", id.copy()).s("guild", guild.copy()).s("name", if id == "dm" { String("Direct messages") } else { name.copy() })
     // A Telegram group is called by its title, not as a #channel.
     if telegram and id != "dm" { o = o.s("kind", String("group")) }
-    o = o.j("agents", strings_json(picked)).s("loom", loom_kept).j("people", Json.Array(people)).s("everyone", everyone).i("budget", budget)
+    o = o.j("agents", strings_json(picked)).s("loom", loom_kept).j("people", Json.Array(people)).s("everyone", everyone).j("budget", budget)
     if had { o = o.s("error", str_at(old, "error") ?? String()) } else { o = o.s("error", String()) }
     return (o.done(), String())
 }
@@ -414,7 +416,16 @@ pub fn over_budget(doc: Json, p: Json, day: i64) -> bool {
     let id = str_at(p.copy(), "id") ?? String()
     let used = at(doc, "used")
     let n = if int_at(used.copy(), "day") == some(day) { int_of(used, id.copy()) } else { 0 }
-    return n >= (int_at(p, "budget") ?? BUDGET)
+    let budget = at(p, "budget")
+    if budget.as_str() == some(String(NO_LIMIT)) { return false }
+    return n >= (budget.as_i64() ?? BUDGET)
+}
+
+// Whether `budget` is one a place may keep: 0 to 1,000,000,000 tokens, or "none".
+fn budget_ok(budget: Json) -> bool {
+    if budget.as_str() == some(String(NO_LIMIT)) { return true }
+    let n = budget.as_i64() else return false
+    return n >= 0 and n <= 1000000000
 }
 
 /// The day of `ms` (Unix ms), UTC, as a number such as 20261203's day count.
@@ -1404,7 +1415,19 @@ fn budgets_count_by_day() {
     let d1 = spent(doc.copy(), String("501"), 10, 60)
     assert(not over_budget(d1.copy(), p.copy(), 10))
     let d2 = spent(d1, String("501"), 10, 50)
-    assert(over_budget(d2.copy(), p.copy(), 10) and not over_budget(d2, p, 11))
+    assert(over_budget(d2.copy(), p.copy(), 10) and not over_budget(d2.copy(), p.copy(), 11))
+    // No limit is never over, and 0 is over at once.
+    let agents: List<String> = [String("a_1"), String("a_2")]
+    let (open, why) = place_put(p.copy(), Obj.new().s("id", String("501")).s("budget", String("none")).done(), agents.copy(), String("77"), String("mc-admins"))
+    assert(why == "" and str_at(open.copy(), "budget") == some(String("none")))
+    assert(not over_budget(d2.copy(), open.copy(), 10))
+    // Left out, it stays no limit.
+    let (kept, _) = place_put(open.copy(), Obj.new().s("id", String("501")).s("everyone", String("ignored")).done(), agents.copy(), String("77"), String("mc-admins"))
+    assert(str_at(kept, "budget") == some(String("none")))
+    let (shut, _) = place_put(open, Obj.new().s("id", String("501")).i("budget", 0).done(), agents.copy(), String("77"), String("mc-admins"))
+    assert(over_budget(doc.copy(), shut, 10))
+    let (_, bad) = place_put(p, Obj.new().s("id", String("501")).s("budget", String("lots")).done(), agents, String("77"), String("mc-admins"))
+    assert(bad.contains("budget"))
 }
 
 @test
