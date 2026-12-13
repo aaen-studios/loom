@@ -2863,7 +2863,13 @@ pub fn shape_arg(args: Json, old: Json) -> (String?, Json, String) {
         if at(old, "drawing") == Json.Null { return (none, Json.Null, String("The agent has no drawing yet: send one as drawing.")) }
         return (some(s), Json.Null, String())
     }
-    return (none, Json.Null, "shape is one of {shape.LOOPS.join(", ")}, {shape.NAMES.join(", ")}, drawn, or \"\" for automatic, not {s}.")
+    // Its own picture, kept or given with it (agent_picture_arg).
+    if s == "picture" {
+        let given = (str_at(args, "picture") ?? String()).len() > 0
+        if not given and at(old, "picture") == Json.Null { return (none, Json.Null, String("The agent has no picture yet: send one as picture.")) }
+        return (some(s), Json.Null, String())
+    }
+    return (none, Json.Null, "shape is one of {shape.LOOPS.join(", ")}, {shape.NAMES.join(", ")}, drawn, picture, or \"\" for automatic, not {s}.")
 }
 
 // An agent with the shape and drawing shape_arg gave.
@@ -2890,6 +2896,38 @@ fn an_agent_s_shape_is_one_of_eight_or_its_drawing() {
     assert(drawn == some(String("drawn")) and kept != Json.Null and fine.len() == 0)
     let (plain, _, _) = shape_arg(Obj.new().s("shape", String()).done(), Json.Null)
     assert(with_shape(Obj.new().s("shape", String("bow")).done(), plain, Json.Null) == Obj.new().done())
+    // Its picture is picked again only once it has one, or with one.
+    let (_, _, no_picture) = shape_arg(Obj.new().s("shape", String("picture")).done(), Json.Null)
+    assert(no_picture.len() > 0)
+    let (had, _, ok_had) = shape_arg(Obj.new().s("shape", String("picture")).done(), Obj.new().s("picture", String("ab")).done())
+    assert(had == some(String("picture")) and ok_had.len() == 0)
+    let (_, _, ok_given) = shape_arg(Obj.new().s("shape", String("picture")).s("picture", String("ab")).done(), Json.Null)
+    assert(ok_given.len() == 0)
+}
+
+// An agent's crop of its picture (protocol.md, `agent.update`): `{x, y, side}` in the
+// picture's pixels, each a number, rounded; none when it's left out. Or why it isn't one.
+pub fn crop_arg(args: Json) -> ((i64, i64, i64)?, String) {
+    let c = at(args, "crop")
+    if c == Json.Null { return (none, String()) }
+    let bad = String("crop is \{x, y, side\}: the square's left, top and side, in the picture's pixels.")
+    let x = at(c.copy(), "x").as_f64() else return (none, bad)
+    let y = at(c.copy(), "y").as_f64() else return (none, bad)
+    let side = at(c, "side").as_f64() else return (none, bad)
+    if side < 1.0 { return (none, bad) }
+    return (some((i64.round(x), i64.round(y), i64.round(side))), String())
+}
+
+@test
+fn a_crop_is_a_square_in_the_pictures_pixels() {
+    let (none_given, fine) = crop_arg(Obj.new().done())
+    assert(none_given == none and fine.len() == 0)
+    let (c, _) = crop_arg(Obj.new().j("crop", Obj.new().i("x", 10).j("y", Json.Float(20.6)).i("side", 300).done()).done())
+    assert(c == some((10i64, 21i64, 300i64)))
+    let (_, bad) = crop_arg(Obj.new().j("crop", Obj.new().i("x", 10).i("side", 300).done()).done())
+    assert(bad.len() > 0)
+    let (_, empty) = crop_arg(Obj.new().j("crop", Obj.new().i("x", 0).i("y", 0).i("side", 0).done()).done())
+    assert(empty.len() > 0)
 }
 
 @test
@@ -39167,10 +39205,32 @@ impl Instance {
             // another shape is picked, so it can be picked again.
             let (new_shape, drawing, shape_why) = shape_arg(args.copy(), old.copy())
             if shape_why.len() > 0 { return Answer.Refused(String("bad_request"), shape_why) }
-            if let s = new_shape {
+            if let s = new_shape.copy() {
                 if s.len() == 0 { _ = o.m.remove(String("shape")) } else { o.m.insert(String("shape"), Json.Str(s)) }
             }
             if drawing != Json.Null { o.m.insert(String("drawing"), drawing) }
+            // Its own picture (docs/agents.md, "Its picture"), made from a file of the
+            // person's, and its shape unless another is named with it; "" takes it
+            // away, and its shape with it while that was the picture.
+            if let given = str_at(args.copy(), "picture") {
+                if given.len() == 0 {
+                    _ = o.m.remove(String("picture"))
+                    let shape_now = new_shape ?? (str_at(old.copy(), "shape") ?? String())
+                    if shape_now == "picture" { _ = o.m.remove(String("shape")) }
+                } else {
+                    let (crop, crop_why) = crop_arg(args.copy())
+                    if crop_why.len() > 0 { return Answer.Refused(String("bad_request"), crop_why) }
+                    if try i.store.file(user.copy(), given.copy()) == none { return Answer.Refused(String("not_found"), "There's no file {given}: send the picture with POST /files first.") }
+                    let png = match files.agent_picture(try fs.read("{i.data}/files/{given}"), crop) {
+                        ok(p) => p,
+                        err(e) => return Answer.Refused(String("bad_picture"), "That picture can't be the agent's: {e}."),
+                    }
+                    let kept = bytes.hex(sha256(png.copy()))
+                    _ = try i.keep_file(user.copy(), kept.copy(), String("picture.png"), String("image/png"), png)
+                    o.m.insert(String("picture"), Json.Str(kept))
+                    if new_shape == none { o.m.insert(String("shape"), Json.Str(String("picture"))) }
+                }
+            }
             // When its Claude Code sessions compact; null goes back to acp.COMPACT_AT.
             if defaults.has(args.copy(), "compact_at") {
                 match int_at(args.copy(), "compact_at") {
@@ -40247,7 +40307,13 @@ impl Instance {
             }
             // Its shape as it was: the plain thread when it had none.
             if at(old.copy(), "drawing") != Json.Null { changes = changes.j("drawing", at(old.copy(), "drawing")) }
-            changes = changes.s("shape", str_at(old.copy(), "shape") ?? String())
+            // Its picture, while it has one still; else the default look.
+            var was_shape = str_at(old.copy(), "shape") ?? String()
+            if was_shape == "picture" {
+                let current = try i.store.agent(user.copy(), id.copy()) ?? Json.Null
+                if at(current, "picture") == Json.Null { was_shape = String() }
+            }
+            changes = changes.s("shape", was_shape)
             return try i.command(user, device, String("agent.update"), changes.done())
         }
         if name == "agent.pin" {

@@ -1,6 +1,8 @@
 import { automaticFace, characters, lookPath, strands, type Look } from './thread';
 
 const colours = ['periwinkle','lavender','plum','pink','coral','apricot','gold','moss','mint','teal','sky','grey'];
+/** The look that shows an agent's own picture, as `shape: "picture"` does on the server. */
+const PICTURE = 'picture';
 
 /** Fit the demo stroke in the same square as the strands in shared/shape.calx. */
 function fit(points: number[][]) {
@@ -19,9 +21,27 @@ export function profileLooks(panel: HTMLElement) {
 	const line = get<SVGPathElement>('[data-pad] > path');
 	const looks = new Map<string, Look>();
 	const drawings = new Map<string, number[][]>();
+	// Each agent's own picture, round, as Save made it, and the agents showing theirs (docs/agents.md,
+	// "Its picture"). The rest of the demo keeps showing their automatic Loop.
+	const pictures = new Map<string, string>();
+	const onPicture = new Set<string>();
+	const portrait = get('[data-portrait]');
+	const portraitFace = get('[data-portrait-face]');
+	const pictureMenu = get('[data-picture-menu]');
+	const remove = get('[data-picture-remove]');
+	const dialog = get('[data-crop-dialog]');
+	const crop = get('[data-crop]');
+	const cropImg = get<HTMLImageElement>('[data-crop] img');
+	const zoom = get<HTMLInputElement>('[data-zoom]');
+	const file = get<HTMLInputElement>('[data-picture-file]');
+	const closePictureMenu = () => {
+		pictureMenu.hidden = true;
+		portrait.setAttribute('aria-expanded','false');
+	};
 	const close = () => {
 		menu.hidden = true;
 		draw.setAttribute('aria-expanded','false');
+		closePictureMenu();
 	};
 	draw.onclick = () => {
 		if (!menu.hidden) return close();
@@ -33,8 +53,22 @@ export function profileLooks(panel: HTMLElement) {
 		menu.style.top = `${Math.max(0, Math.min(top, box.clientHeight - menu.offsetHeight - 4))}px`;
 	};
 	document.addEventListener('pointerdown', e => {
-		if (!menu.contains(e.target as Node) && !draw.contains(e.target as Node)) close();
+		const t = e.target as Node;
+		if (!menu.contains(t) && !draw.contains(t)) {
+			menu.hidden = true;
+			draw.setAttribute('aria-expanded','false');
+		}
+		if (!pictureMenu.contains(t) && !portrait.contains(t)) closePictureMenu();
 	});
+	portrait.onclick = () => {
+		if (!pictureMenu.hidden) return closePictureMenu();
+		pictureMenu.hidden = false;
+		portrait.setAttribute('aria-expanded','true');
+	};
+	get('[data-picture-upload]').onclick = () => {
+		closePictureMenu();
+		file.click();
+	};
 	function edit(id: string, name: string, row: SVGSVGElement, apply: (look: Look, colour: string) => void) {
 		const auto = automaticFace(name);
 		let colour = row.dataset.color!;
@@ -49,12 +83,22 @@ export function profileLooks(panel: HTMLElement) {
 			path.style.stroke = 'var(--tint)';
 			return svg;
 		};
+		const picture = (size: number, ring: boolean) => {
+			const img = document.createElement('img');
+			img.src = pictures.get(id)!;
+			img.alt = '';
+			img.width = img.height = size;
+			img.className = ring ? 'pic ring' : 'pic';
+			return img;
+		};
 		const refresh = () => {
-			const saved = looks.get(id);
-			const look = saved ?? auto;
+			const shown = onPicture.has(id) && pictures.has(id);
+			const saved = shown ? PICTURE : looks.get(id);
+			const look = shown ? auto : saved ?? auto;
 			panel.style.setProperty('--tint', `var(--thread-${colour})`);
-			get('[data-edit-face]').replaceChildren(face(look,26));
-			get('[data-portrait]').replaceChildren(face(look,148,true));
+			get('[data-edit-face]').replaceChildren(shown ? picture(22,true) : face(look,26));
+			portraitFace.replaceChildren(shown ? picture(128,true) : face(look,148,true));
+			remove.hidden = !pictures.has(id);
 			for (const b of panel.querySelectorAll<HTMLElement>('[data-choice]'))
 				b.setAttribute('aria-pressed',String(b.dataset.choice === (saved ?? 'Automatic')));
 			for (const b of panel.querySelectorAll<HTMLElement>('[data-swatch]'))
@@ -66,7 +110,11 @@ export function profileLooks(panel: HTMLElement) {
 			apply(look,colour);
 		};
 		const pick = (choice: Look) => {
-			if (choice === 'Automatic') looks.delete(id);
+			onPicture.delete(id);
+			if (choice === PICTURE) {
+				onPicture.add(id);
+				looks.delete(id);
+			} else if (choice === 'Automatic') looks.delete(id);
 			else looks.set(id,choice);
 			refresh();
 		};
@@ -85,6 +133,13 @@ export function profileLooks(panel: HTMLElement) {
 			return b;
 		};
 		get('[data-characters]').replaceChildren(...characters.map(choice));
+		cropping(id, () => pick(PICTURE));
+		remove.onclick = () => {
+			closePictureMenu();
+			pictures.delete(id);
+			onPicture.delete(id);
+			refresh();
+		};
 		get('[data-strands]').replaceChildren(...['Automatic',...strands].map(choice));
 		get('[data-swatches]').replaceChildren(...colours.map(c => {
 			const b = button(c);
@@ -119,6 +174,93 @@ export function profileLooks(panel: HTMLElement) {
 			else refresh();
 		};
 		pad.onpointercancel = refresh;
+	}
+	/** Crop picture, a dialog over the window: the picture under a circle, the rest dimmed, to drag,
+	 * the zoom, Choose another…, Cancel and Save. Save makes it round, 256 a side, as the instance
+	 * does (server/files.calx, agent_picture). */
+	function cropping(id: string, saved: () => void) {
+		let c: { img: HTMLImageElement; x: number; y: number; zoom: number } | undefined;
+		let from: { x: number; y: number } | undefined;
+		const show = (on: boolean) => {
+			dialog.hidden = !on;
+			if (on) close();
+		};
+		show(false);
+		const hole = () => Math.max(40, Math.min(crop.clientWidth, crop.clientHeight) - 40);
+		const side = () => Math.min(c!.img.naturalWidth, c!.img.naturalHeight) / c!.zoom;
+		const place = () => {
+			if (!c) return;
+			const half = side() / 2;
+			c.x = Math.min(Math.max(c.x, half), c.img.naturalWidth - half);
+			c.y = Math.min(Math.max(c.y, half), c.img.naturalHeight - half);
+			const k = hole() / side();
+			crop.style.setProperty('--hole', `${hole() / 2}px`);
+			Object.assign(cropImg.style, {
+				width: `${c.img.naturalWidth * k}px`,
+				height: `${c.img.naturalHeight * k}px`,
+				left: `${crop.clientWidth / 2 - c.x * k}px`,
+				top: `${crop.clientHeight / 2 - c.y * k}px`,
+			});
+		};
+		const setZoom = (z: number) => {
+			if (!c) return;
+			c.zoom = Math.min(Math.max(z, 1), 4);
+			zoom.value = String(c.zoom);
+			place();
+		};
+		file.onchange = () => {
+			const f = file.files?.[0];
+			file.value = '';
+			if (!f) return;
+			const img = new Image();
+			img.onload = () => {
+				c = { img, x: img.naturalWidth / 2, y: img.naturalHeight / 2, zoom: 1 };
+				cropImg.src = img.src;
+				zoom.value = '1';
+				show(true);
+				place();
+			};
+			img.src = URL.createObjectURL(f);
+		};
+		zoom.oninput = () => setZoom(Number(zoom.value));
+		crop.onwheel = e => {
+			e.preventDefault();
+			if (c) setZoom(c.zoom * (1 - e.deltaY / 400));
+		};
+		crop.onpointerdown = e => {
+			if (!e.isPrimary || e.button !== 0) return;
+			crop.setPointerCapture(e.pointerId);
+			from = { x: e.clientX, y: e.clientY };
+		};
+		crop.onpointermove = e => {
+			if (!c || !from || !crop.hasPointerCapture(e.pointerId)) return;
+			const k = hole() / side();
+			c.x -= (e.clientX - from.x) / k;
+			c.y -= (e.clientY - from.y) / k;
+			from = { x: e.clientX, y: e.clientY };
+			place();
+		};
+		crop.onpointerup = crop.onpointercancel = () => { from = undefined; };
+		get('[data-crop-another]').onclick = () => file.click();
+		get('[data-crop-cancel]').onclick = () => {
+			c = undefined;
+			show(false);
+		};
+		get('[data-crop-save]').onclick = () => {
+			if (!c) return;
+			const canvas = document.createElement('canvas');
+			canvas.width = canvas.height = 256;
+			const ctx = canvas.getContext('2d')!;
+			ctx.beginPath();
+			ctx.arc(128, 128, 128, 0, Math.PI * 2);
+			ctx.clip();
+			const s = side();
+			ctx.drawImage(c.img, c.x - s / 2, c.y - s / 2, s, s, 0, 0, 256, 256);
+			pictures.set(id, canvas.toDataURL('image/png'));
+			c = undefined;
+			show(false);
+			saved();
+		};
 	}
 	return { looks, edit, close, menu };
 }

@@ -91,5 +91,7 @@ struct LoopFace: View {
 }
 
 extension Agent {
-    var face: String { shape.isEmpty ? name : shape }
+    /// The agent's Loop: its own, or the automatic one for its name, which stands in for
+    /// its own picture (docs/agents.md, "Its picture") until the iPhone draws that.
+    var face: String { shape.isEmpty || shape == "picture" ? name : shape }
 }

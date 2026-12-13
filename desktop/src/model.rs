@@ -30,6 +30,7 @@ pub mod model_fallback;
 mod older;
 pub mod pc_control;
 pub mod picker;
+pub mod picture;
 pub mod pools;
 mod popover;
 pub mod popup;
@@ -146,11 +147,16 @@ pub struct Agent {
     pub name: String,
     pub color: String,
     /// A Loop character, a strand (`thread_shape::NAMES`), "drawn" for the saved
-    /// drawing, or "" for the automatic look.
+    /// drawing, "picture" for its own picture, or "" for the automatic look.
     pub shape: String,
     /// The one the person drew, as the instance smoothed it: points along one
     /// strand in a box from -1 to 1. Empty when there's none.
     pub drawing: Vec<(f32, f32)>,
+    /// Its own picture, round, as the instance keeps it: the SHA-256 of its file, or ""
+    /// for none (docs/agents.md, "Its picture"), and where the file is on this computer
+    /// once it's fetched.
+    pub picture: String,
+    pub picture_path: Option<String>,
     /// Its own permission mode, or "" when it follows the person's default.
     pub permission: String,
     /// Its own answer to a message while it's busy (queue, steer or background), or
@@ -7950,6 +7956,8 @@ pub struct Model {
     pub logging_in: bool,
     pub agents: Rc<Vec<Agent>>,
     pub legacy_looks: crate::loops::LegacyLooks,
+    /// A picture going up for an agent, and its crop (src/model/picture.rs).
+    pub picture: picture::Picture,
     /// How the sidebar groups them, as the core says.
     pub sidebar: Rc<Vec<Section>>,
     /// An agent to put in the folder the app asked the instance to make, once it's made.
@@ -10705,7 +10713,11 @@ impl Model {
         if self.picker_result(&id, f) {
             return;
         }
-        if id.starts_with("app.shape_") || id.starts_with("app.drawing_") {
+        if id.starts_with("app.shape_")
+            || id.starts_with("app.drawing_")
+            || id.starts_with(picture::SAVE)
+        {
+            self.picture_saved(&id, f);
             self.legacy_looks.answered(
                 &id,
                 Rc::make_mut(&mut self.agents).as_mut_slice(),
@@ -12069,6 +12081,8 @@ impl Model {
                         color: s(a, "color"),
                         shape: s(a, "shape"),
                         drawing: drawing_of(a),
+                        picture: s(a, "picture"),
+                        picture_path: self.files.get(&s(a, "picture")).cloned(),
                         permission: s(a, "permission"),
                         busy: s(a, "busy"),
                         workers: a.get("workers").and_then(Value::as_i64),
@@ -13324,6 +13338,12 @@ impl Model {
                 }
             }
         }
+        // And the agents' own pictures, wherever they show (docs/agents.md, "Its picture").
+        for sha in self.agent_pictures() {
+            if whole_seen.insert(sha.clone()) {
+                whole.push((sha, "picture.png".to_string()));
+            }
+        }
         let mut wanted_seen: HashSet<String> = HashSet::new();
         let mut wanted: Vec<String> = Vec::new();
         for sha in blocks
@@ -13513,6 +13533,9 @@ impl Model {
 
     fn file_came(&mut self, f: &Value) {
         let id = s(f, "id");
+        if self.picture_up(&id, f) {
+            return;
+        }
         let error = f.get("error").map(|e| s(e, "message"));
         // One of a view's files, up: once all of its batch are, the view has them.
         if let Some((batch, at)) = id
@@ -13573,6 +13596,7 @@ impl Model {
                 if let Some(to) = save {
                     self.to_save.push((path.to_string(), to));
                 }
+                self.picture_came(&key, path);
                 Rc::make_mut(&mut self.files).insert(key, path.to_string());
             }
             (e, _) => {

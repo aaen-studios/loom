@@ -141,6 +141,8 @@ pub struct SideDrag {
     name: SharedString,
     tint: Hsla,
     character: Option<&'static str>,
+    /// Its own picture, once it's here.
+    picture: Option<String>,
     outline: Option<Vec<(f32, f32)>>,
     /// A group chat's colours, for its woven threads; empty for an agent.
     weave: Vec<Hsla>,
@@ -160,6 +162,7 @@ impl SideDrag {
             name: a.name.clone().into(),
             tint: thread::color(&a.color, p.dark),
             character: crate::loops::character(a),
+            picture: crate::loops::picture_of(a).map(str::to_string),
             outline: a.outline().map(<[_]>::to_vec),
             weave: Vec::new(),
             tile: false,
@@ -175,6 +178,7 @@ impl SideDrag {
             name: r.name.clone().into(),
             tint: p.ink_3,
             character: None,
+            picture: None,
             outline: None,
             weave: colors,
             tile: false,
@@ -190,6 +194,7 @@ impl SideDrag {
             name: name.to_string().into(),
             tint: p.ink_3,
             character: None,
+            picture: None,
             outline: None,
             weave: Vec::new(),
             tile: false,
@@ -201,6 +206,9 @@ impl SideDrag {
 
     /// Its thread, or a group chat's threads woven.
     fn mark(&self) -> Div {
+        if let Some(path) = &self.picture {
+            return div().child(crate::loops::picture(path, self.tint, (26., 22.)));
+        }
         if let Some(name) = self.character {
             return div().child(crate::loops::face(
                 name,
@@ -260,7 +268,9 @@ impl Render for SideDrag {
                 .rounded(px(radius::CARD))
                 .bg(p.raised_2)
                 .shadow_lg()
-                .child(if let Some(name) = self.character {
+                .child(if let Some(path) = &self.picture {
+                    crate::loops::picture(path, self.tint, TILE_THREAD)
+                } else if let Some(name) = self.character {
                     crate::loops::face(name, Mood::Idle, self.tint, TILE_THREAD, None)
                 } else {
                     thread::strand_in(
@@ -733,6 +743,12 @@ pub struct Loom {
     draw_drag: bool,
     draw_stroke: Vec<(f32, f32)>,
     draw_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// Where the pointer was as it drags a picture under the crop's circle (folio.rs).
+    crop_drag: Option<Point<Pixels>>,
+    /// The big picture's menu in Profile while it's open, Upload image… and Remove image,
+    /// and when a click outside last closed it (folio.rs).
+    picture_menu: bool,
+    picture_menu_closed_at: Option<Instant>,
     /// The composer's + menu while it's open, its search, when a click outside last
     /// closed it, where its panels and the rows that open a list beside it are on
     /// screen, and how far its lists are scrolled.
@@ -2334,6 +2350,9 @@ ACTA_KEY=secret:ACTA_KEY",
             draw_drag: false,
             draw_stroke: Vec::new(),
             draw_bounds: Rc::new(std::cell::Cell::new(None)),
+            crop_drag: None,
+            picture_menu: false,
+            picture_menu_closed_at: None,
             plus: None,
             plus_search,
             plus_closed_at: None,
@@ -10146,6 +10165,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     color: a.color.clone(),
                     pinned: a.pinned.is_some(),
                     character: crate::loops::character(a),
+                    picture: crate::loops::picture_of(a).map(str::to_string),
                     outline: a.outline().map(<[(f32, f32)]>::to_vec),
                     mood: model.mood(&a.id),
                     finished: model.finished_at(&a.id),
@@ -30980,6 +31000,10 @@ fn square_thumb(picture: &image::RgbaImage, side: u32, radius: f32) -> image::Rg
 /// than the capitals beside it.
 fn mention_thread(a: &model::Agent, color: &str) -> Option<String> {
     use std::hash::{Hash, Hasher};
+    // Its own picture, round already, with no ring at this size (docs/agents.md, "Its picture").
+    if let Some(path) = crate::loops::picture_of(a) {
+        return Some(path.to_string());
+    }
     let pts = model::outline_of(&a.shape, &a.drawing);
     let mut h = std::hash::DefaultHasher::new();
     format!("{pts:?}").hash(&mut h);
@@ -35119,6 +35143,7 @@ impl Render for Loom {
         let counts = self.counts_view(cx);
         let update_steps = self.update_steps_view(cx);
         let add_updater = self.add_updater_view(cx);
+        let crop = self.picture_crop_view(cx);
         let ask = self.ask_view(cx);
         let app_big = self.app_big(window, cx);
         let viewer = self.viewer(window, cx);
@@ -35194,6 +35219,7 @@ impl Render for Loom {
             .when_some(counts, |d, c| d.child(c))
             .when_some(update_steps, |d, s| d.child(s))
             .when_some(add_updater, |d, s| d.child(s))
+            .when_some(crop, |d, c| d.child(c))
             .when_some(ask, |d, a| d.child(a))
             .when_some(app_big, |d, b| d.child(b))
             .when_some(viewer, |d, v| d.child(v))
@@ -36539,6 +36565,8 @@ struct SidebarAgent {
     color: String,
     pinned: bool,
     character: Option<&'static str>,
+    /// Its own picture, once it's here.
+    picture: Option<String>,
     outline: Option<Vec<(f32, f32)>>,
     mood: Mood,
     finished: Option<Instant>,

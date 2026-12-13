@@ -698,6 +698,63 @@ pub fn emoji_png(data: List<u8>) -> List<u8> ! Error {
     return square.encode_png()
 }
 
+/// The side an agent's own picture is kept at, in pixels (docs/agents.md, "Its picture").
+pub const PICTURE: usize = 256
+/// The most bytes a picture given for an agent may have.
+pub const PICTURE_BYTES: usize = 16777216
+/// The most pixels a side of a picture given for an agent may have before it's read.
+const PICTURE_MOST: u32 = 4096
+
+/// An agent's own picture (docs/agents.md, "Its picture"), from the one the person gave: a
+/// still PNG or JPEG of at most 16 MB and 4096 pixels a side, turned as its EXIF says. Of
+/// it, the square `crop` (its left, top and side, in its pixels as it shows), moved and
+/// made smaller to be inside it, or the biggest square in its middle without one, made
+/// `PICTURE` pixels a side and round: clear outside the circle, with a soft edge. As a PNG.
+pub fn agent_picture(data: List<u8>, crop: (i64, i64, i64)?) -> List<u8> ! Error {
+    if data.len() > PICTURE_BYTES { fail "it's {data.len() / 1048576} MB, and an agent's picture is at most {PICTURE_BYTES / 1048576} MB" }
+    let kind = emoji_kind(data.copy())
+    if kind == "apng" { fail "it moves, and an agent's picture is a still PNG or JPEG" }
+    if kind != "png" and kind != "jpeg" { fail "it isn't a PNG or a JPEG" }
+    let (w, h) = header_size(data.copy()) else { fail "it isn't a picture loom can read" }
+    if w == 0 or h == 0 or w > PICTURE_MOST or h > PICTURE_MOST { fail "it's {w} by {h} pixels, and an agent's picture is at most {PICTURE_MOST} a side" }
+    let turn = if kind == "jpeg" { jpeg_orientation(data.copy()) } else { 1u16 }
+    let im = match Image.decode(data) {
+        ok(i) => upright(i, turn),
+        err(why) => fail "it isn't a picture loom can read: {why}",
+    }
+    let (iw, ih) = (i64.wrap(u64(im.width())), i64.wrap(u64(im.height())))
+    let least = if iw < ih { iw } else { ih }
+    var (x, y, side) = ((iw - least) / 2, (ih - least) / 2, least)
+    if let (cx, cy, cs) = crop {
+        side = if cs < 1 { 1 } else if cs > least { least } else { cs }
+        x = if cx < 0 { 0 } else if cx > iw - side { iw - side } else { cx }
+        y = if cy < 0 { 0 } else if cy > ih - side { ih - side } else { cy }
+    }
+    let square = im.to(Kind.Rgba).crop(usize.wrap(x), usize.wrap(y), usize.wrap(side), usize.wrap(side))
+    let sized = if square.width() == PICTURE { square } else { square.resize(PICTURE, PICTURE, Filter.Lanczos) }
+    return round(sized).encode_png()
+}
+
+// A square RGBA picture made round: each pixel's alpha times how much of it is inside
+// the circle that fills it, so the edge is soft.
+fn round(square: own Image) -> Image {
+    var out = square
+    let side = out.width()
+    let r = f64.nearest(side) / 2.0
+    for y in 0usize..side {
+        for x in 0usize..side {
+            let dx = f64.nearest(x) + 0.5 - r
+            let dy = f64.nearest(y) + 0.5 - r
+            let inside = r - (dx * dx + dy * dy).sqrt() + 0.5
+            if inside >= 1.0 { continue }
+            let c = out.get(x, y)
+            let a = if inside <= 0.0 { 0u8 } else { u8.wrap(i64.round(f64(c.a) * inside)) }
+            out.set(x, y, Color.rgba(c.r, c.g, c.b, a))
+        }
+    }
+    return out
+}
+
 /// A picture a view gives as a `data:` address (`data:image/png;base64,…`), which the
 /// instance keeps as the person's file: its bytes and type, a PNG, a JPEG, a GIF or a
 /// WebP. How big it may be is the view's to say (shared/weft/tree.calx).
@@ -885,6 +942,42 @@ fn an_emoji_picture_is_held_to_its_limits() {
     moving.extend([0u8, 0, 0, 8, 0x61, 0x63, 0x54, 0x4c, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0])
     moving.extend(still[33..])
     assert(emoji_kind(moving.copy()) == "apng" and refuse(moving))
+}
+
+@test
+fn an_agents_picture_is_a_round_square_of_256() {
+    // A wide one, without a crop: the square in its middle, its corners clear.
+    var wide = Image.new(600, 300, Kind.Rgb, Color.rgb(200, 10, 10))
+    wide.fill_rect(0, 0, 150, 300, Color.rgb(0, 0, 255))
+    let mid = Image.decode(agent_picture(wide.encode_png(), none)!)!
+    assert(mid.width() == PICTURE and mid.height() == PICTURE)
+    assert(mid.get(0, 0).a == 0 and mid.get(255, 255).a == 0)
+    assert(mid.get(128, 128).r == 200 and mid.get(128, 128).a == 255)
+    // Its left edge is the blue's, at 150 of 600.
+    assert(mid.get(2, 128).r == 200)
+    // A crop at its left takes the blue, and one past the edge is moved inside it.
+    let left = Image.decode(agent_picture(wide.encode_png(), some((-40, 20, 100)))!)!
+    assert(left.get(40, 128).b == 255 and left.get(40, 128).a == 255)
+    let past = Image.decode(agent_picture(wide.encode_png(), some((590, 280, 5000)))!)!
+    assert(past.width() == PICTURE and past.get(128, 128).r == 200)
+    // A small one is made bigger, and a JPEG is taken too.
+    let photo = Image.decode(agent_picture(Image.new(64, 48, Kind.Rgb, Color.rgb(9, 9, 9)).encode_jpeg(80), some((8, 0, 48)))!)!
+    assert(photo.width() == PICTURE and photo.get(128, 128).a == 255)
+}
+
+@test
+fn an_agents_picture_is_held_to_its_limits() {
+    let refuse = |data: List<u8>| match agent_picture(data, none) {
+        ok(_) => false,
+        err(_) => true,
+    }
+    assert(refuse("not a picture".to_bytes()))
+    assert(refuse(Image.new(4100, 4, Kind.Gray, Color.gray(0)).encode_png()))
+    let gif: List<u8> = [0x47u8, 0x49, 0x46, 0x38, 0x39, 0x61, 7, 0, 5, 0, 0, 0, 0]
+    assert(refuse(gif))
+    var big = Image.new(16, 16, Kind.Rgb, Color.rgb(1, 2, 3)).encode_png()
+    for _ in 0..PICTURE_BYTES { big.push(0u8) }
+    assert(refuse(big))
 }
 
 fn refused(data: List<u8>) -> bool {

@@ -46,6 +46,9 @@ impl LegacyLooks {
         if a.shape == "drawn" {
             // A drawing edited on another device is a new choice too.
             format!("drawn:{}", thread::seed_of(&format!("{:?}", a.drawing)))
+        } else if a.shape == PICTURE {
+            // So is a picture another device gave it.
+            format!("picture:{}", a.picture)
         } else {
             a.shape.clone()
         }
@@ -192,7 +195,9 @@ pub fn character(a: &Agent) -> Option<&'static str> {
     if a.outline().is_some() {
         return None;
     }
-    let name = if a.shape.is_empty() {
+    // Its own picture stands in for a Loop, and its automatic one stands in for the
+    // picture until its file is here.
+    let name = if a.shape.is_empty() || a.shape == PICTURE {
         &a.name
     } else {
         &a.shape
@@ -207,6 +212,47 @@ pub fn automatic(name: &str) -> &'static str {
         .unwrap_or_else(|| NAMES[(thread::seed_of(name) % NAMES.len() as u64) as usize])
 }
 
+/// The shape that is the agent's own picture (docs/agents.md, "Its picture").
+pub const PICTURE: &str = "picture";
+
+/// Where the agent's own picture is on this computer, when it's its look and its file
+/// is here.
+pub fn picture_of(a: &Agent) -> Option<&str> {
+    if a.shape != PICTURE {
+        return None;
+    }
+    a.picture_path.as_deref()
+}
+
+/// A picture of an agent's, round as the instance made it, in a thin ring of its
+/// colour, in the middle of `size`. It doesn't move, so it shows no mood.
+pub fn picture(path: &str, tint: Hsla, size: (f32, f32)) -> AnyElement {
+    let side = (size.0.min(size.1) * 0.9).max(8.);
+    let ring = if side < 20. { 1. } else { 1.5 };
+    div()
+        .w(px(size.0))
+        .h(px(size.1))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(px(side))
+                .flex_none()
+                .rounded_full()
+                .bg(tint)
+                .p(px(ring))
+                .child(
+                    img(PathBuf::from(path))
+                        .size_full()
+                        .rounded_full()
+                        .object_fit(ObjectFit::Cover),
+                ),
+        )
+        .into_any_element()
+}
+
 pub fn agent(
     a: &Agent,
     mood: Mood,
@@ -214,6 +260,9 @@ pub fn agent(
     size: (f32, f32),
     finished: Option<Instant>,
 ) -> AnyElement {
+    if let Some(path) = picture_of(a) {
+        return picture(path, tint, size);
+    }
     if let Some(name) = character(a) {
         face(name, mood, tint, size, finished)
     } else {
