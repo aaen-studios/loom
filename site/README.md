@@ -32,7 +32,7 @@ The iPhone app is on the download page as its TestFlight beta ([`TESTFLIGHT`](sr
 
 ## How it's made
 
-In the demo, **New** in the expanded sidebar and **New agent** in Settings or the switcher open the desktop brain picker. A new agent opens an empty chat. The three suggestions fill the composer and **Add your phone** opens the example pairing screen. Messages, profiles and drawings stay on the page. In **Profile**, **Draw** opens the pad and strand presets. The demo never signs in to providers. Moss's chat ends with a command approval, separate from the earlier device access card. Its buttons only change the demo.
+In the demo, **New** in the expanded sidebar and **New agent** in Settings or the switcher open the desktop brain picker. A new agent opens an empty chat. The three suggestions fill the composer and **Add your phone** opens the example pairing screen. Messages, profiles and drawings stay on the page. In **Profile**, **Draw** opens the pad and strand presets. A click on the big picture (**Change picture** under the pointer) opens **Upload image…** and, once there's a picture, **Remove image**. A PNG picked opens **Crop picture** over the window: drag to move, the zoom, Choose another…, Cancel and Save. Saved, the picture is round in a thin ring of the agent's colour in Profile and its header; the rest of the demo keeps the agent's Loop. The demo never signs in to providers. Moss's chat ends with a command approval, separate from the earlier device access card. Its buttons only change the demo.
 
 It's [Astro](https://astro.build), with every page drawn by hand, built to plain static files. Its look is the app's:
 
