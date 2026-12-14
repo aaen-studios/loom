@@ -183,12 +183,20 @@ struct Failed {
     said: String,
 }
 
+fn failed_from(kind: cpal::ErrorKind, msg: &str) -> Failed {
+    if kind == cpal::ErrorKind::DeviceNotAvailable || msg.contains("560947818") {
+        return Failed::said("There's no mic.");
+    }
+    Failed {
+        busy: kind == cpal::ErrorKind::DeviceBusy,
+        said: format!("The mic didn't start: {msg}"),
+    }
+}
+
 impl From<cpal::Error> for Failed {
     fn from(e: cpal::Error) -> Self {
-        Failed {
-            busy: e.kind() == cpal::ErrorKind::DeviceBusy,
-            said: format!("The mic didn't start: {e}"),
-        }
+        let msg = e.to_string();
+        failed_from(e.kind(), &msg)
     }
 }
 
@@ -379,18 +387,30 @@ impl Mic {
 
     /// The `voice.audio` frames for what the mic heard since the last call.
     pub fn frames(&self) -> Vec<serde_json::Value> {
+        self.frames_with_levels().0
+    }
+
+    /// The `voice.audio` frames and ~50 ms RMS levels for the composer's waveform.
+    pub fn frames_with_levels(&self) -> (Vec<serde_json::Value>, Vec<f32>) {
         use base64::Engine;
-        self.chunks
-            .try_iter()
-            .map(|pcm| {
-                serde_json::json!({
-                    "t": "voice.audio",
-                    "pcm": base64::engine::general_purpose::STANDARD.encode(pcm),
-                    "rate": self.rate,
-                    "channels": self.channels,
-                })
-            })
-            .collect()
+        let mut frames = Vec::new();
+        let mut levels = Vec::new();
+        for pcm in self.chunks.try_iter() {
+            let mid = (pcm.len() / 4) * 2;
+            if mid > 0 && mid < pcm.len() {
+                levels.push(level(&pcm[..mid]));
+                levels.push(level(&pcm[mid..]));
+            } else {
+                levels.push(level(&pcm));
+            }
+            frames.push(serde_json::json!({
+                "t": "voice.audio",
+                "pcm": base64::engine::general_purpose::STANDARD.encode(pcm),
+                "rate": self.rate,
+                "channels": self.channels,
+            }));
+        }
+        (frames, levels)
     }
 
     /// Stops the mic, and gives the last of what it heard.
@@ -630,6 +650,16 @@ mod tests {
             name: "Headset".into(),
         };
         assert_eq!(inputs.in_use(Some(&gone)).as_deref(), Some("Laptop Mic"));
+    }
+
+    #[test]
+    fn coreaudio_bad_object_says_no_mic() {
+        let failed = super::failed_from(
+            cpal::ErrorKind::Other,
+            "An error unknown to the coreaudio-rs API occurred, OSStatus: 560947818",
+        );
+        assert!(!failed.busy);
+        assert_eq!(failed.said, "There's no mic.");
     }
 
     #[test]
