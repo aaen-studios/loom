@@ -1028,7 +1028,7 @@ export function play(app: HTMLElement) {
 		showCard(false);
 		openPlus(false);
 		unreply();
-		if (!recording.hidden) mic?.click();
+		if (composerRow.classList.contains('dictating')) mic?.click();
 		drafts.set(chat, typed.textContent ?? '');
 		typed.textContent = drafts.get(to) ?? '';
 		preferences.set(chat, permission.selectedIndex);
