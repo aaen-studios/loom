@@ -44,6 +44,59 @@ pub fn input_origin() -> (i32, i32) {
     (0, 0)
 }
 
+/// Runs an enigo input step on the main dispatch queue, where macOS requires
+/// HIToolbox/TSM keyboard layout lookups and AppKit calls to run.
+pub fn run_input<T, F: FnOnce() -> T>(f: F) -> T {
+    use std::ffi::c_void;
+    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+
+    if objc2::MainThreadMarker::new().is_some() {
+        return f();
+    }
+
+    #[repr(C)]
+    struct DispatchQueue {
+        _private: [u8; 0],
+    }
+
+    extern "C" {
+        static _dispatch_main_q: DispatchQueue;
+        fn dispatch_sync_f(
+            queue: *const DispatchQueue,
+            context: *mut c_void,
+            work: extern "C" fn(*mut c_void),
+        );
+    }
+
+    struct Packet<F, T> {
+        func: Option<F>,
+        result: Option<std::thread::Result<T>>,
+    }
+
+    extern "C" fn trampoline<F: FnOnce() -> T, T>(ctx: *mut c_void) {
+        let packet = unsafe { &mut *ctx.cast::<Packet<F, T>>() };
+        if let Some(func) = packet.func.take() {
+            packet.result = Some(catch_unwind(AssertUnwindSafe(func)));
+        }
+    }
+
+    let mut packet = Packet {
+        func: Some(f),
+        result: None,
+    };
+    unsafe {
+        dispatch_sync_f(
+            std::ptr::addr_of!(_dispatch_main_q),
+            std::ptr::addr_of_mut!(packet).cast::<c_void>(),
+            trampoline::<F, T>,
+        );
+    }
+    match packet.result.expect("main queue ran input step") {
+        Ok(value) => value,
+        Err(payload) => resume_unwind(payload),
+    }
+}
+
 /// How many of the screen's pixels make one of its points.
 fn scale() -> f64 {
     let points = CGDisplay::main().bounds().size.width;
