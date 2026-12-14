@@ -31,6 +31,41 @@ pub(super) fn line(label: &str, value: String) -> Div {
         .child(arrow())
 }
 
+/// A box's line with `under` on a second line under its label, in `ink`, as Daily
+/// tokens says what was used today: "Daily tokens / 120k used today … No limit".
+pub(super) fn line_under(label: &str, under: String, value: String, ink: Hsla) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .text_size(px(14.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .line_height(relative(1.3))
+                .child(label.to_string())
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(12.))
+                        .text_color(ink)
+                        .child(under),
+                ),
+        )
+        .child(
+            div()
+                .max_w(relative(0.6))
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(value),
+        )
+        .child(arrow())
+}
+
 impl Loom {
     pub(super) fn editor_picker(
         &self,
@@ -51,6 +86,7 @@ impl Loom {
             .min_w_0()
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.edit_pop = (!open).then(|| key.clone());
+                this.budget_limit = false;
                 if !open && key == "edit-model" {
                     this.model_search.update(cx, |input, cx| {
                         input.set_value("", window, cx);
@@ -74,6 +110,7 @@ impl Loom {
                     .overflow_y_scroll()
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                         this.edit_pop = None;
+                        this.budget_limit = false;
                         cx.notify();
                     }))
                     .on_click(|_, _, cx| cx.stop_propagation());
@@ -500,21 +537,26 @@ impl Loom {
                 Rc::new(move |this, v| this.model.set_workers(&id, v)),
                 cx,
             );
-            let budget = tokens_short(a.worker_budget.unwrap_or(defaults.worker_budget));
+            let budget = a.worker_budget.unwrap_or(defaults.worker_budget);
             let used = self
                 .model
                 .worker_rooms
                 .get(&a.id)
                 .map_or(0, |r| r.tokens_today);
-            let box_for = |name: &str, value: String| {
-                line(name, value)
-                    .rounded(px(14.))
+            let in_box = |d: Div| {
+                d.rounded(px(14.))
                     .border_1()
                     .border_color(p.line_strong)
                     .h(px(62.))
                     .px(px(15.))
                     .when(!compact, |d| d.flex_1())
             };
+            let tokens_box = line_under(
+                "Daily tokens",
+                model::used_today(used),
+                budget.words(),
+                p.ink_3,
+            );
             body = body.child(
                 div()
                     .flex()
@@ -523,21 +565,22 @@ impl Loom {
                     .child(self.editor_picker(
                         "workers",
                         "Workers at once",
-                        box_for(
+                        in_box(line(
                             "Workers at once",
                             a.workers.unwrap_or(defaults.workers).to_string(),
-                        ),
+                        )),
                         workers,
                         cx,
                     ))
                     .child(self.editor_picker(
                         "tokens",
                         "Daily tokens",
-                        box_for(
-                            "Daily tokens",
-                            format!("{} of {budget}", tokens_short(used)),
-                        ),
-                        menu_card(p, 256.).child(self.budget_field("edit-budget", Some(a), cx)),
+                        in_box(tokens_box),
+                        menu_card(p, 256.).p(px(10.)).child(self.budget_control(
+                            "edit-budget",
+                            Some(a),
+                            cx,
+                        )),
                         cx,
                     )),
             );

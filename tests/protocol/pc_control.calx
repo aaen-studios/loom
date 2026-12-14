@@ -144,6 +144,24 @@ fn run(i: Instance, pc: mut Core) ! Error {
     let c = try app.cmd("q_2", "conversation.create", Obj.new().s("agent", agent.copy()).done())
     let conversation = str_at(at(c, "value"), "conversation") ?? String()
 
+    // The person's Mac, signed in but with loom's app not running there (#749).
+    _ = try post_json(i.base.copy(), "/api/login", Obj.new().s("username", String("elliot")).s("password", String("correct horse")).j("device", Obj.new().s("name", String("Studio")).s("kind", String("macos")).s("tz", String("Europe/Oslo")).done()).done())
+    // list_devices says these are the person's own, how the mouse and keys are
+    // set on each, and which of their computers isn't connected.
+    try post(app, conversation.copy(), "m_0", String("/mcp list_devices"))
+    let listed = try reply_in(mut app, conversation.copy())
+    try check(listed.contains("Your person's own devices, which your computer_* tools never reach") and listed.contains("Desk PC, a device: its mouse and keys are off, so use_device tool control puts a card in your reply"), "list_devices says the devices are the person's own, and that the mouse and keys are off on the PC, with what taking them does")
+    try check(listed.contains("Not reachable now: Studio (a Mac)") and not listed.contains("only your own computer"), "and names the Mac that isn't connected, rather than saying all it has is its own computer")
+    // Taking them on the Mac: it isn't connected, and the agent hears that.
+    try post(app, conversation.copy(), "m_00", String(#"/mcp use_device {"device":"Studio","tool":"control","args":{"app":"Safari","why":"Click Continue"}}"#))
+    let offline = try reply_in(mut app, conversation.copy())
+    try check(offline.starts_with("use_device failed") and offline.contains("Studio, a Mac of your person's, isn't connected now") and offline.contains("until your person opens loom on it"), "a Mac that isn't connected is named as such, with what's next")
+    // A follow-up in Norwegian, "bruk computer use på Macen", names no device
+    // by its name: the agent hears which are connected, to take the one it found.
+    try post(app, conversation.copy(), "m_000", String(#"/mcp use_device {"device":"Macen","tool":"control","args":{"why":"bruk computer use på Macen"}}"#))
+    let which = try reply_in(mut app, conversation.copy())
+    try check(which.contains("Macen isn't one of your person's connected devices. Those that are: Desk PC"), "a device named another way hears the devices that are connected, by name")
+
     // Off: an action alone is refused, and taking them puts a card in the reply,
     // which only the PC answers.
     try post(app, conversation.copy(), "m_1", step("click", Obj.new().i("x", 1).i("y", 1).done()))
@@ -211,6 +229,8 @@ fn run(i: Instance, pc: mut Core) ! Error {
     // and Stop from the laptop takes them back.
     pc.send(Obj.new().s("t", String("device.tools")).j("tools", Obj.new().s("control", String("allow")).done()).done())
     _ = try pc.until("core.device", "", "")
+    try post(app, conversation.copy(), "m_40", String("/mcp list_devices"))
+    try check((try reply_in(mut app, conversation.copy())).contains("Desk PC, a device: its mouse and keys are allowed, so use_device tool control takes them at once"), "allowed, list_devices says taking them goes at once")
     try post(app, conversation.copy(), "m_4", [step("control", Obj.new().s("why", String("Look at what's open")).done()), step("look", Json.Null)].to_list().join("\n"))
     let all = try pc.until("core.device_ask", "tool", "control.windows")
     pc.answer(all, windows())
@@ -231,6 +251,17 @@ fn run(i: Instance, pc: mut Core) ! Error {
     let after = try reply_in(mut app, conversation.copy())
 
     try check(after.contains("on all of this PC") and after.contains("Your person stopped you using Desk PC."), "and the action that waited is told it was stopped")
+
+    // Asking each time: list_devices says a card asks, and a no is to be left alone.
+    pc.send(Obj.new().s("t", String("device.tools")).j("tools", Obj.new().s("control", String("ask")).done()).done())
+    _ = try pc.until("core.device", "", "")
+    try post(app, conversation.copy(), "m_5", String("/mcp list_devices"))
+    try check((try reply_in(mut app, conversation.copy())).contains("Desk PC, a device: its mouse and keys ask each time, so use_device tool control asks your person on a card, and your call waits for their yes. If they say no, leave it."), "asking, list_devices says a card asks the person and the call waits")
+    try post(app, conversation.copy(), "m_6", step("control", excel.copy()))
+    let ask_again = try app.until("event", "approval.needed")
+    try app.send(Obj.new().s("t", String("approve")).s("call", str_at(ask_again, "call") ?? String()).b("allow", false).done())
+    let no = try reply_in(mut app, conversation.copy())
+    try check(no.starts_with("use_device failed") and no.contains("Your person said no to \"Use the mouse and keys in Excel on Desk PC\"") and no.contains("don't ask again in this chat") and no.contains("AppleScript"), "a no to the mouse and keys tells the agent to leave them, not to work round it")
 
     let logged = "{at(try app.cmd("q_5", "activity.list", Obj.new().s("agent", agent).done()), "value")}"
     try check(logged.contains("Has the mouse and keys in Microsoft Excel on Desk PC") and logged.contains("Click on Desk PC") and logged.contains("Type on Desk PC: 4 250"), "the activity log has who had them, and what was done")

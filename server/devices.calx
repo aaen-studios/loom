@@ -1,0 +1,164 @@
+module server.devices
+
+// The person's own computers as their agents reach them (docs/accounts.md, "Your
+// devices", "The mouse and keys"), apart from each agent's own computer
+// (docs/computers.md): what a session is told once, and what list_devices and
+// use_device say of each device's mouse and keys, so an agent asked to click
+// something on its person's Mac finds that Mac and takes them there, or names
+// what's in the way, rather than saying it can only use its own computer
+// (#749). What's here only builds text; the instance does the rest.
+import std.json.{Json}
+import shared.obj.{Obj, at, str_at}
+import shared.control.{ON_A_MAC, START, is_control}
+
+// What every session is told once, with its first prompt, and its revision,
+// kept with the session's told notes as `devices`.
+pub const TOLD_REV: str = "1"
+pub const TOLD: str = "[loom: Your person's own computers, such as their Mac or their PC, aren't your computer. Your computer_* tools drive only your own Linux computer, never theirs. Theirs are reached with list_devices and use_device: run_command, open, screenshot and the rest, and control, which takes their mouse and keys to click and type in an app there. When your person asks for something on one of their computers, such as clicking a button in a window there or computer use on it, in whatever words or language (\"bruk computer use på Macen\" is the Mac you found before), call list_devices, find that device, and call use_device with tool control, and app naming the one app you need. list_devices says how its mouse and keys are set: allowed, they're yours at once; asking, a card asks your person and your call waits for their yes; off, a card lets them turn them on, and your call waits. If they say no, leave it. If they can't be had, the result says why, such as the device isn't connected, its app can't lend them, or macOS hasn't let loom in: tell your person that reason. Never tell them you can only use your own computer, and never work round control with AppleScript or osascript.]"
+
+/// A device's kind, as the agent reads it.
+pub fn kind_said(kind: String) -> str {
+    if kind == "windows" { return "a Windows PC" }
+    if kind == "macos" { return "a Mac" }
+    if kind == "linux" { return "a Linux PC" }
+    if kind == "ios" { return "an iPhone" }
+    return "a device"
+}
+
+/// Why `name`, of kind `kind`, whose app offers no `control`, can't lend its
+/// mouse and keys, and what's next.
+pub fn no_control(name: String, kind: String) -> String {
+    let why = if kind == "macos" or kind == "windows" { "loom's app there is older than this server, and lends them once your person updates it on {name}" } else if kind == "linux" { String("loom's app drives them on Linux only on X11 and Hyprland, and this desktop is neither, or the app is older than this server") } else { String("only loom's desktop app, on Windows, a Mac or Linux, lends them") }
+    return "{name} can't lend you its mouse and keys: {why}. Tell your person that's why. Its other tools, as list_devices gives them, still work."
+}
+
+/// What use_device tool control does on `d`, one of list_devices' devices: how
+/// its mouse and keys are set, and what comes next. Empty for a host, which
+/// only runs commands.
+pub fn control_line(d: Json) -> String {
+    let kind = str_at(d.copy(), "kind") ?? String()
+    if kind == "host" { return String() }
+    let name = str_at(d.copy(), "name") ?? String()
+    let mode = str_at(at(d, "tools"), START) else return "{name}, {kind_said(kind)}: {no_control(name.copy(), kind.copy())}"
+    let mac = if kind == "macos" { " {ON_A_MAC}" } else { String() }
+    if mode == "allow" { return "{name}, {kind_said(kind)}: its mouse and keys are allowed, so use_device tool control takes them at once.{mac}" }
+    if mode == "ask" { return "{name}, {kind_said(kind)}: its mouse and keys ask each time, so use_device tool control asks your person on a card, and your call waits for their yes. If they say no, leave it.{mac}" }
+    return "{name}, {kind_said(kind)}: its mouse and keys are off, so use_device tool control puts a card in your reply that lets your person turn them on there, and your call waits for it.{mac}"
+}
+
+/// list_devices' answer: the devices that offer tools now (`live`), a line on
+/// each one's mouse and keys, and the person's other computers and phones,
+/// which offer none now (`others`, each `{name, kind}`).
+pub fn listed(live: List<Json>, others: List<Json>) -> String {
+    var lines = List<String>()
+    if live.len() == 0 {
+        lines.push(String("None of your person's devices offers tools right now. A device offers them while its app runs, once your person turns them on there."))
+    } else {
+        lines.push(String("Your person's own devices, which your computer_* tools never reach:"))
+        lines.push("{Json.Array(live.copy())}")
+        for d in live {
+            let line = control_line(d)
+            if line.len() > 0 { lines.push(line) }
+        }
+    }
+    if others.len() > 0 { lines.push("Not reachable now: {named(others)}. Each offers no tools: loom's app isn't running there. Nothing reaches one until your person opens loom on it, your own computer included.") }
+    return lines.join("\n")
+}
+
+/// use_device's answer when `key` names none of the devices that offer tools
+/// now: one of the person's other devices isn't connected, or which are.
+pub fn not_found(key: String, live: List<Json>, others: List<Json>) -> String {
+    let want = key.trim().to_lower_root()
+    for o in others {
+        let name = str_at(o.copy(), "name") ?? String()
+        if str_at(o.copy(), "id") == some(key.trim()) or name.to_lower_root() == want {
+            return "{name}, {kind_said(str_at(o, "kind") ?? String())} of your person's, isn't connected now: loom's app isn't running there, so it offers no tools. Nothing reaches it until your person opens loom on it, your own computer included. Tell them that."
+        }
+    }
+    if live.len() == 0 { return "{key} isn't connected, and none of your person's devices offers tools right now. A device offers them while its app runs." }
+    return "{key} isn't one of your person's connected devices. Those that are: {named(live)}. Give one's name or id, as list_devices gives them."
+}
+
+/// The call's answer when the person said no to `tool`, whose question was
+/// titled `title`: for the mouse and keys, that it's to leave them alone.
+pub fn said_no(tool: String, title: String) -> String {
+    if not is_control(tool) { return String("Your person said no.") }
+    return "Your person said no to \"{title}\". Leave their mouse and keys alone: don't ask again in this chat unless they bring it up, and don't work round it another way, such as AppleScript or run_command."
+}
+
+/// What use_device says when a tool is off and no one can be asked: where the
+/// person turns it on.
+pub fn off(tool: String, device_name: String) -> String {
+    if is_control(tool.copy()) { return "The mouse and keys are off on {device_name}. Your person turns them on in loom's app there, with Use the mouse and keys under This PC." }
+    return "{tool} is off on {device_name}. Your person can turn it on in that device's app."
+}
+
+// Devices as "name (a Mac)", between commas.
+fn named(devices: List<Json>) -> String {
+    var out = List<String>()
+    for d in devices { out.push("{str_at(d.copy(), "name") ?? String()} ({kind_said(str_at(d, "kind") ?? String())})") }
+    return out.join(", ")
+}
+
+// A device as live_devices gives it, with `control` set to `mode`, or left out
+// for none.
+fn a_device(name: str, kind: str, mode: str) -> Json {
+    var tools = Obj.new().s("run_command", String("ask"))
+    if mode.len() > 0 { tools = tools.s("control", String(mode)) }
+    return Obj.new().s("id", String("d_1")).s("name", String(name)).s("kind", String(kind)).j("tools", tools.done()).done()
+}
+
+@test
+fn each_way_the_mouse_and_keys_are_set_says_what_comes_next() {
+    let allowed = control_line(a_device("Studio", "macos", "allow"))
+    assert(allowed.contains("Studio, a Mac: its mouse and keys are allowed") and allowed.contains("takes them at once") and allowed.contains("Screen Recording"))
+    let asking = control_line(a_device("Studio", "macos", "ask"))
+    assert(asking.contains("ask each time") and asking.contains("asks your person on a card") and asking.contains("If they say no, leave it"))
+    let off_there = control_line(a_device("Desk PC", "windows", "off"))
+    assert(off_there.contains("its mouse and keys are off") and off_there.contains("puts a card in your reply") and not off_there.contains("Screen Recording"))
+    // Unavailable: which, and why, for its kind.
+    let old_mac = control_line(a_device("Studio", "macos", ""))
+    assert(old_mac.contains("Studio can't lend you its mouse and keys: loom's app there is older than this server") and old_mac.contains("Tell your person"))
+    assert(control_line(a_device("Laptop", "linux", "")).contains("only on X11 and Hyprland"))
+    assert(control_line(a_device("Phone", "ios", "")).contains("only loom's desktop app"))
+    assert(control_line(a_device("vps", "host", "")) == "")
+    // None of them says all it can use is its own computer.
+    for line in [allowed, asking, off_there, old_mac] {
+        assert(not line.contains("only your own computer") and not line.contains("virtual machine"))
+    }
+}
+
+@test
+fn list_devices_says_they_are_the_persons_and_which_are_unreachable() {
+    let said = listed([a_device("Studio", "macos", "ask")], [a_device("Desk PC", "windows", "")])
+    assert(said.starts_with("Your person's own devices, which your computer_* tools never reach:") and said.contains(#""control":"ask""#))
+    assert(said.contains("Studio, a Mac: its mouse and keys ask each time") and said.contains("Not reachable now: Desk PC (a Windows PC)"))
+    assert(listed(List<Json>(), List<Json>()).starts_with("None of your person's devices offers tools right now"))
+}
+
+@test
+fn a_device_that_is_not_connected_is_named_as_such() {
+    let live: List<Json> = [a_device("Studio", "macos", "allow")]
+    let others: List<Json> = [a_device("Desk PC", "windows", "")]
+    let offline = not_found(String("desk pc"), live.copy(), others.copy())
+    assert(offline.starts_with("Desk PC, a Windows PC of your person's, isn't connected now") and offline.contains("opens loom on it"))
+    let unknown = not_found(String("Macen"), live.copy(), others)
+    assert(unknown.contains("Macen isn't one of your person's connected devices") and unknown.contains("Studio (a Mac)"))
+    assert(not_found(String("Studio"), List<Json>(), List<Json>()).contains("none of your person's devices offers tools"))
+}
+
+@test
+fn a_no_to_the_mouse_and_keys_is_respected() {
+    let no = said_no(String("control"), String("Use the mouse and keys in Safari on Studio"))
+    assert(no.contains("said no to \"Use the mouse and keys in Safari on Studio\"") and no.contains("don't ask again in this chat") and no.contains("AppleScript"))
+    assert(said_no(String("run_command"), String("Run on Studio: ls")) == "Your person said no.")
+    assert(off(String("control"), String("Studio")).contains("Use the mouse and keys under This PC") and off(String("open"), String("Studio")) == "open is off on Studio. Your person can turn it on in that device's app.")
+}
+
+@test
+fn the_session_is_told_the_persons_computers_are_not_its_own() {
+    assert(TOLD.contains("computer_* tools drive only your own Linux computer") and TOLD.contains("list_devices") and TOLD.contains("use_device with tool control"))
+    // A follow-up in another language about a device found before is that device.
+    assert(TOLD.contains("in whatever words or language") and TOLD.contains("bruk computer use på Macen"))
+    assert(TOLD.contains("If they say no, leave it") and TOLD.contains("macOS hasn't let loom in") and TOLD.contains("Never tell them you can only use your own computer") and TOLD.contains("AppleScript"))
+}

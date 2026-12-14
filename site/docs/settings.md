@@ -164,7 +164,7 @@ Once it's connected, the page lists the channels your agents answer in, and **Di
 
 - **Agents**: the agents that answer there, each reached by its name, such as `@Minecraft`. **@loom goes to** is the one `@loom` reaches, or **Whoever fits**.
 - **Who can ask**: you, once your account is linked, and the people you add by their Discord name or id. A name no one in the server has is dropped, and the page says so. **Everyone else** either **Reads along**, where their messages are read as the thread's context, or is **Ignored**.
-- **Others' asks**: **Tokens a day**, how much other people's asks may use there in a day, with what they've used today.
+- **Others' asks**: **Tokens a day**, how much other people's asks may use there in a day, from No limit to None, with what they've used today.
 
 The **Discord** row at the top of the list has the steps again, with **Unlink** and **Disconnect**.
 

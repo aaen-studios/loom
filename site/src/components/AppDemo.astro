@@ -145,6 +145,10 @@ const ICON: Record<string, string> = {
 	pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
 	square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',
 	key: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>',
+	upload: '<path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>',
+	camera: '<path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/>',
+	trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+	hand: '<path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
 	x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
 };
 
@@ -468,7 +472,7 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				</div>
 				<div class="edit-pair" data-workers>
 					<label>Workers at once<select data-field="workers">{[1,2,3,4,5].map(n => <option selected={n===5}>{n}</option>)}</select></label>
-					<label>Daily tokens<select data-field="tokens"><option>0 of 1M</option><option>0 of 5M</option><option>0 of 10M</option></select></label>
+					<label><span class="used">Daily tokens<small>0 used today</small></span><select data-field="tokens"><option>No limit</option><option>500k</option><option>1M</option></select></label>
 				</div>
 				<label class="edit-row">Suggest next message<input type="checkbox" data-field="suggest" checked/></label>
 				<div class="edit-row" data-chat-brain>This chat <b></b></div>
@@ -495,7 +499,17 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 			{[['skills','Skills'],['files','Files'],['connections','Connections'],['activity','Activity']].map(([page,title]) =>
 				<div data-pane={page} hidden><h3>{title}</h3><div class="folio-grid"><div data-example={page}></div></div></div>)}
 			<div data-pane="agent" hidden>
-				<div class="profile-look"><div data-portrait></div><div data-characters></div></div>
+				<div class="profile-look">
+					<!-- A click on the big picture opens Upload image… and Remove image (docs/agents.md, "Its picture";
+					     folio.rs, profile_look). -->
+					<button type="button" data-portrait aria-haspopup="menu" aria-expanded="false" aria-label="Change picture"><span data-portrait-face></span><span class="change"><svg class="i" viewBox="0 0 24 24" set:html={ICON.camera}/>Change picture</span></button>
+					<div data-characters></div>
+					<div class="picture-menu" data-picture-menu role="menu" hidden>
+						<button type="button" role="menuitem" data-picture-upload><svg class="i" viewBox="0 0 24 24" set:html={ICON.upload}/>Upload image…</button>
+						<button type="button" role="menuitem" data-picture-remove><svg class="i" viewBox="0 0 24 24" set:html={ICON.trash}/>Remove image</button>
+					</div>
+				</div>
+				<input type="file" accept="image/png" data-picture-file hidden />
 				<div class="profile-tools">
 					<div data-swatches></div>
 					<button type="button" data-draw aria-expanded="false"><svg class="i" viewBox="0 0 24 24" set:html={ICON.pencil}/>Draw</button>
@@ -518,6 +532,19 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 				<button type="button" data-profile-cancel>Cancel</button>
 			</div>
 		</section>
+		<!-- Crop picture, over the window once a PNG is picked (folio.rs, picture_crop_view). -->
+		<div class="crop-shade" data-crop-dialog hidden>
+			<div class="crop-dialog" role="dialog" aria-label="Crop picture">
+				<h4>Crop picture</h4>
+				<div data-crop aria-label="Drag to move"><img alt="" draggable="false" /><span class="crop-hint"><svg class="i" viewBox="0 0 24 24" set:html={ICON.hand}/>Drag to move</span></div>
+				<div class="crop-zoom"><svg class="i" viewBox="0 0 24 24" set:html={ICON.image}/><input type="range" data-zoom min="1" max="4" step="0.01" value="1" aria-label="Zoom" /><svg class="i big" viewBox="0 0 24 24" set:html={ICON.image}/></div>
+				<div class="crop-acts">
+					<button type="button" class="quiet" data-crop-another>Choose another…</button>
+					<button type="button" data-crop-cancel>Cancel</button>
+					<button type="button" data-crop-save>Save</button>
+				</div>
+			</div>
+		</div>
 	</div>
 	<!-- Over the chat while the sidebar is open over it; a tap on it closes the sidebar. -->
 	<div class="shade" data-shade aria-hidden="true"></div>
@@ -1065,6 +1092,13 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 							>Message {flat.name}</span
 						></span
 					>
+					<canvas class="dictate-wave" data-wave hidden aria-hidden="true"></canvas>
+					<button type="button" class="icon-btn c dictate-btn discard" data-discard hidden aria-label="Discard" title="Discard"
+						><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button
+					>
+					<button type="button" class="send dictate-btn keep" data-keep hidden aria-label="Done" title="Done"
+						><svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></button
+					>
 					<!-- The smiley, which opens the emoji picker (app.rs, emoji_button). -->
 					<span class="icon-btn c" data-composer-emoji><svg class="i" viewBox="0 0 24 24" set:html={ICON.smile}/></span>
 					<!-- The mic, loom's own dictation: the words come in as they're said. -->
@@ -1081,10 +1115,6 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 						<svg class="i stop" viewBox="0 0 24 24"><rect width="14" height="14" x="5" y="5" rx="2"></rect></svg>
 						<svg class="i audio" viewBox="0 0 24 24"><path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3"/></svg>
 					</button>
-				</div>
-				<div class="recording" hidden>
-					<svg class="bobbin" viewBox="0 0 74 52" aria-hidden="true" set:html={BOBBIN}/>
-					<time>0:00</time><button type="button" data-discard>Discard</button><button type="button" data-pause>Pause</button><button type="button" data-keep>Keep text</button>
 				</div>
 			</div>
 			<div data-starters hidden>
@@ -4822,19 +4852,24 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		border-radius: 22px;
 		box-shadow: 0 2px 6px rgb(0 0 0 / 0.06);
 	}
-	.composer-tools, .recording:not([hidden]) {
+	.composer-tools {
 		display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
 		margin: 0 auto 4px; max-width: var(--space-column); color: var(--ink-2); font-size: 12px;
 	}
 	.composer-tools .i { width: 16px; height: 16px; }
 	.composer-tools select { font: inherit; cursor: pointer; color: inherit; background: transparent; border: none; }
-	.composer-row .icon-btn .i, .send .i:not(.stop) { width: 20px; height: 20px; }
+	.composer-row .icon-btn .i, .send .i:not(.stop) { width: 16px; height: 16px; }
 	.composer-row .i, .composer-tools .i, .msg-bar .i, .side-tools .i, .gear .i { stroke-width: 1.8; }
 	.composer .send { border-radius: 50%; }
-	.recording:not([hidden]) { width:100%; border-top:1px solid var(--line); padding-top: 6px; }
-	.recording time { margin-right:auto; }
-	.recording .i { width:26px; height:20px; }
-	.recording button, .folio-dialog button { cursor:pointer; color:var(--ink); padding:6px 10px; border-radius:10px; background:var(--bg); }
+	.composer-row.dictating .field,
+	.composer-row.dictating [data-composer-emoji],
+	.composer-row.dictating [data-mic],
+	.composer-row.dictating [data-main-btn] { display: none; }
+	.composer-row.dictating .icon-btn:first-child { opacity: 0.35; pointer-events: none; }
+	.dictate-wave:not([hidden]) { flex: 1; min-width: 0; height: 34px; display: block; }
+	.dictate-btn.discard { background: var(--raised); border-radius: 50%; }
+	.dictate-btn.keep { border-radius: 50%; }
+	.folio-dialog button { cursor:pointer; color:var(--ink); padding:6px 10px; border-radius:10px; background:var(--bg); }
 	.folio-shade:not([hidden]) {
 		position:absolute; inset:0; display:grid; place-items:center; z-index:12;
 		background:color-mix(in srgb,var(--bg) 36%,transparent); backdrop-filter:blur(5px);
@@ -4957,6 +4992,8 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.edit-row .track button[aria-pressed=true] { background:var(--bg); box-shadow:0 1px 4px #0002; }
 	.edit-pair[data-workers] { grid-template-columns:1fr 1fr; margin:10px 0; }
 	.edit-pair[data-workers] > label { display:flex; align-items:center; justify-content:space-between; background:var(--bg); color:var(--ink); padding:17px; border:1px solid var(--line); border-radius:13px; }
+	.edit-pair[data-workers] .used { display:flex; flex-direction:column; line-height:1.3; }
+	.edit-pair[data-workers] .used small { font-size:12px; color:var(--ink-3); }
 	.edit-pair[data-workers] > label select, .edit-pair[data-workers] > label:first-child select { font-size:15px; }
 	.edit-row input[type=checkbox] { appearance:none; width:36px; height:21px; padding:3px; border-radius:20px; background:var(--line-strong); cursor:pointer; }
 	.edit-row input:checked { background:var(--ink); }
@@ -5040,6 +5077,42 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 	.profile-look [data-portrait] { display:grid; place-items:center; background:color-mix(in srgb,var(--tint) 11%,var(--bg)); border-radius:18px; }
 	.profile-look [data-portrait] :global(svg) { width:75%; height:148px; }
 	.profile-look [data-characters] { display:grid; gap:4px; grid-template-columns:repeat(5,1fr); }
+	.profile-look { position:relative; }
+	.profile-look [data-portrait] { position:relative; padding:0; border:0; color:inherit; font:inherit; cursor:pointer; }
+	.profile-look [data-portrait] .change {
+		position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px;
+		border-radius:18px; background:rgb(0 0 0/.45); color:#fff; font-size:12.5px; font-weight:500; opacity:0; transition:opacity .15s;
+	}
+	.profile-look [data-portrait] .change svg { width:16px; height:16px; }
+	.profile-look [data-portrait]:hover .change, .profile-look [data-portrait]:focus-visible .change, .profile-look [data-portrait][aria-expanded='true'] .change { opacity:1; }
+	.profile-look :global(.pic) { display:block; border-radius:50%; object-fit:cover; }
+	.profile-look :global(.pic.ring), .edit-nav :global(.pic) { box-shadow:0 0 0 1.5px var(--bg),0 0 0 3px var(--tint); border-radius:50%; }
+	.picture-menu:not([hidden]) {
+		position:absolute; z-index:3; left:14px; top:114px; min-width:190px; padding:6px; display:flex; flex-direction:column;
+		border-radius:17px; border:1px solid var(--line-strong); background:var(--bg); box-shadow:var(--shadow);
+	}
+	.picture-menu button { display:flex; align-items:center; gap:12px; height:36px; padding:0 11px; border-radius:10px; font-size:14px; text-align:left; }
+	.picture-menu button:hover { background:var(--hover); }
+	.picture-menu button svg { width:17px; height:17px; color:var(--ink-2); }
+	.picture-menu [data-picture-remove], .picture-menu [data-picture-remove] svg { color:var(--bad); }
+	.crop-shade:not([hidden]) { position:absolute; inset:0; z-index:4; display:grid; place-items:center; background:color-mix(in srgb,var(--bg) 60%,transparent); }
+	.crop-dialog { width:min(380px,94%); box-sizing:border-box; padding:20px; display:flex; flex-direction:column; gap:14px; border-radius:20px; border:1px solid var(--line-strong); background:var(--bg); box-shadow:var(--shadow); }
+	.crop-dialog h4 { margin:0; font-size:18px; font-weight:600; }
+	.crop-dialog [data-crop] { --hole:105px; position:relative; overflow:hidden; height:250px; border-radius:12px; background:#000; cursor:grab; touch-action:none; }
+	.crop-dialog [data-crop] img { position:absolute; max-width:none; user-select:none; pointer-events:none; }
+	.crop-dialog [data-crop]::after { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(circle at center,transparent var(--hole),rgb(0 0 0/.6) calc(var(--hole) + .5px)); }
+	.crop-dialog [data-crop]::before { content:''; position:absolute; z-index:1; left:50%; top:50%; width:calc(var(--hole) * 2); height:calc(var(--hole) * 2); translate:-50% -50%; border-radius:50%; outline:1.5px solid rgb(255 255 255/.85); pointer-events:none; }
+	.crop-hint { position:absolute; z-index:2; left:0; right:0; bottom:8px; display:flex; justify-content:center; align-items:center; gap:5px; font-size:11.5px; color:rgb(255 255 255/.8); pointer-events:none; }
+	.crop-hint svg { width:12px; height:12px; }
+	.crop-zoom { display:flex; align-items:center; gap:10px; color:var(--ink-3); }
+	.crop-zoom input { flex:1; min-width:48px; accent-color:var(--ink-2); }
+	.crop-zoom svg { width:13px; height:13px; }
+	.crop-zoom svg.big { width:18px; height:18px; }
+	.crop-acts { display:flex; align-items:center; gap:8px; }
+	.crop-acts button { height:30px; padding:0 14px; border-radius:12px; border:1px solid var(--line-strong); background:transparent; color:var(--ink); font:inherit; font-size:12.5px; font-weight:500; cursor:pointer; }
+	.crop-acts .quiet { margin-right:auto; padding:0; border:0; color:var(--ink-2); }
+	.crop-acts .quiet:hover { color:var(--ink); }
+	.crop-acts [data-crop-save] { color:var(--bg); background:var(--ink); border-color:var(--ink); }
 	.profile-look [data-characters] :global(button) {
 		display:grid; place-items:center; min-width:0; padding:3px 0; cursor:pointer;
 		border:1px solid transparent; border-radius:11px; background:transparent;

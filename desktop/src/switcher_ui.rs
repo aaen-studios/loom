@@ -133,8 +133,9 @@ impl Loom {
     }
 
     /// Whether the app's shortcuts work now: in the app, not while signing in or
-    /// before there's one.
-    fn keys_work(&self) -> bool {
+    /// before there's one. Search at the open sidebar's top asks it too, as it opens
+    /// what Ctrl+K does.
+    pub(super) fn keys_work(&self) -> bool {
         self.scene.0 == "app" && self.model.conn != Some(Conn::SignedOut)
     }
 

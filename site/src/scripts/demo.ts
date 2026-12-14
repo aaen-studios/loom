@@ -1028,7 +1028,7 @@ export function play(app: HTMLElement) {
 		showCard(false);
 		openPlus(false);
 		unreply();
-		if (!recording.hidden) mic?.click();
+		if (composerRow.classList.contains('dictating')) mic?.click();
 		drafts.set(chat, typed.textContent ?? '');
 		typed.textContent = drafts.get(to) ?? '';
 		preferences.set(chat, permission.selectedIndex);
@@ -1064,24 +1064,80 @@ export function play(app: HTMLElement) {
 		drawContext();
 		fitHeader();
 	};
-	// The mic: loom's own dictation (docs/voice.md, "Voice"), on Deepgram Nova-3, which streams. A click
-	// starts it, and the words come into the composer as they're said, each coming into focus
-	// (LOO-445), the last ones still faint until the engine keeps them and then turning to ink;
-	// another click stops it, and the words stay, all kept. With reduced motion they come all at once, with no blur or rise.
+	// The mic: loom's own dictation (docs/voice.md, "Voice"), on Deepgram Nova-3, which streams.
+	// While dictating, the composer keeps its single-row height and shows a right-to-left scrolling
+	// bar waveform in place of the text input, with Discard (X) and Done (check).
 	const mic = app.querySelector<HTMLElement>('[data-mic]');
-	const recording = app.querySelector<HTMLElement>('.recording')!;
-	const pause = recording.querySelector<HTMLButtonElement>('[data-pause]')!;
-	let timer = 0;
-	let seconds = 0;
-	recording.querySelector<HTMLButtonElement>('[data-keep]')!.onclick = () => mic?.click();
-	pause.onclick = () => {
-		pause.textContent = recording.classList.toggle('paused') ? 'Resume' : 'Pause';
+	const composerRow = app.querySelector<HTMLElement>('.composer-row')!;
+	const waveCanvas = composerRow.querySelector<HTMLCanvasElement>('[data-wave]')!;
+	const discardBtn = composerRow.querySelector<HTMLButtonElement>('[data-discard]')!;
+	const keepBtn = composerRow.querySelector<HTMLButtonElement>('[data-keep]')!;
+	let waveRaf = 0;
+	let waveSamples: number[] = [];
+	const stopWave = () => {
+		cancelAnimationFrame(waveRaf);
+		waveRaf = 0;
+		waveSamples = [];
 	};
+	const startWave = () => {
+		stopWave();
+		let t = 0;
+		let acc = 0;
+		let last = performance.now();
+		const stepWave = (now: number) => {
+			if (!composerRow.classList.contains('dictating')) return;
+			const dt = Math.min(0.05, (now - last) / 1000);
+			last = now;
+			acc += dt;
+			while (acc >= 0.05) {
+				acc -= 0.05;
+				t += 0.05;
+				const lvl = Math.min(1, Math.max(0.03, Math.abs(Math.sin(t * 5.2) * 0.55 + Math.sin(t * 11.4) * 0.35)));
+				waveSamples.push(lvl);
+				if (waveSamples.length > 160) waveSamples.shift();
+			}
+			const dpr = window.devicePixelRatio || 1;
+			const rect = waveCanvas.getBoundingClientRect();
+			const w = Math.max(1, Math.round(rect.width * dpr));
+			const h = Math.max(1, Math.round(rect.height * dpr));
+			if (waveCanvas.width !== w || waveCanvas.height !== h) {
+				waveCanvas.width = w;
+				waveCanvas.height = h;
+			}
+			const ctx = waveCanvas.getContext('2d');
+			if (ctx) {
+				ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+				ctx.clearRect(0, 0, rect.width, rect.height);
+				const ink = getComputedStyle(app).getPropertyValue('--ink').trim() || '#111113';
+				const step = 5;
+				const count = Math.floor(rect.width / step);
+				const cy = rect.height / 2;
+				const frac = acc / 0.05;
+				for (let i = 0; i < count; i++) {
+					const fromRight = count - 1 - i;
+					const v = fromRight < waveSamples.length ? waveSamples[waveSamples.length - 1 - fromRight] : 0;
+					const x = rect.width - (fromRight + 1) * step - frac * step;
+					if (x + 2 < 0 || x > rect.width) continue;
+					const bh = Math.max(2, v * 24);
+					const fade = Math.min(1, Math.max(0.18, x / 56));
+					ctx.globalAlpha = (0.28 + v * 0.72) * fade;
+					ctx.fillStyle = ink;
+					ctx.beginPath();
+					ctx.roundRect(x, cy - bh / 2, 2, bh, 1);
+					ctx.fill();
+				}
+				ctx.globalAlpha = 1;
+			}
+			waveRaf = requestAnimationFrame(stepWave);
+		};
+		waveRaf = requestAnimationFrame(stepWave);
+	};
+	keepBtn.onclick = () => mic?.click();
 	const HEARD = "Remind me to stretch after tonight's run";
 	let dictation = 0;
 	/** What this dictation has put in, a span a word, and the space before the first. */
 	let heard: HTMLElement | null = null;
-	recording.querySelector<HTMLButtonElement>('[data-discard]')!.onclick = () => {
+	discardBtn.onclick = () => {
 		heard?.remove();
 		mic?.click();
 	};
@@ -1106,20 +1162,16 @@ export function play(app: HTMLElement) {
 		const on = !mic.classList.contains('on');
 		mic.classList.toggle('on', on);
 		mic.setAttribute('aria-pressed', String(on));
+		composerRow.classList.toggle('dictating', on);
+		waveCanvas.hidden = !on;
+		discardBtn.hidden = !on;
+		keepBtn.hidden = !on;
 		const id = ++dictation;
-		clearInterval(timer);
-		recording.hidden = !on;
-		if (!on) return keepAll();
-		recording.classList.remove('paused');
-		pause.textContent = 'Pause';
-		seconds = 0;
-		const time = recording.querySelector('time')!;
-		time.textContent = '0:00';
-		timer = window.setInterval(() => {
-			if (recording.classList.contains('paused')) return;
-			seconds++;
-			time.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-		}, 1000);
+		if (!on) {
+			stopWave();
+			return keepAll();
+		}
+		if (!matchMedia('(prefers-reduced-motion: reduce)').matches) startWave();
 		const words = HEARD.split(' ');
 		const before = typed.textContent ?? '';
 		lead = before && !/\s$/.test(before) ? ' ' : '';
@@ -1132,7 +1184,6 @@ export function play(app: HTMLElement) {
 		void (async () => {
 			for (let i = 1; i <= words.length; i++) {
 				await new Promise((done) => setTimeout(done, i === 1 ? 300 : 170 + Math.random() * 90));
-				while (id === dictation && recording.classList.contains('paused')) await new Promise((done) => setTimeout(done, 150));
 				if (id !== dictation || !heard) return;
 				if (i === 1) typed.append(heard);
 				hear(words.slice(0, i), 2);

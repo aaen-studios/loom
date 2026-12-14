@@ -827,6 +827,13 @@ impl Loom {
     }
 
     pub(super) fn appearance_page(&self, cx: &mut Context<Self>) -> Div {
+        let sidebar = self.pref_choice(
+            "sidebar",
+            self.prefs.docked_sidebar,
+            &[(false, "Floating"), (true, "Docked")],
+            |p, v| p.docked_sidebar = v,
+            cx,
+        );
         let font = self.pref_choice(
             "font",
             self.prefs.system_font,
@@ -876,6 +883,7 @@ impl Loom {
                 vec![
                     self.wrapping_row("Theme", self.theme_choice(cx))
                         .into_any_element(),
+                    self.wrapping_row("Sidebar", sidebar).into_any_element(),
                     self.row(
                         None,
                         "Interface size",

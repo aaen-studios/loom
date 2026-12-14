@@ -223,6 +223,8 @@ pub struct Prefs {
     pub auto_update: bool,
     /// Whether the sidebar shows the search box over the agents.
     pub search: bool,
+    /// Whether the sidebar uses the docked full-height mode instead of the default floating layout.
+    pub docked_sidebar: bool,
     /// Whether the chat shows its session's context: the header's ring and its card, and
     /// the lines where it was compacted or a fresh session started (`crate::model::context`).
     pub show_context: bool,
@@ -282,6 +284,7 @@ impl Default for Prefs {
             awake: false,
             auto_update: false,
             search: false,
+            docked_sidebar: false,
             show_context: false,
             emoji_button: true,
             emoji_hover: false,
@@ -391,6 +394,7 @@ impl Prefs {
             awake: b("awake", d.awake),
             auto_update: b("auto_update", d.auto_update),
             search: b("search", d.search),
+            docked_sidebar: b("docked_sidebar", d.docked_sidebar),
             show_context: b("show_context", d.show_context),
             emoji_button: b("emoji_button", d.emoji_button),
             emoji_hover: b("emoji_hover", d.emoji_hover),
@@ -513,6 +517,7 @@ impl Prefs {
         m.insert("awake".into(), json!(self.awake));
         m.insert("auto_update".into(), json!(self.auto_update));
         m.insert("search".into(), json!(self.search));
+        m.insert("docked_sidebar".into(), json!(self.docked_sidebar));
         m.insert("show_context".into(), json!(self.show_context));
         m.insert("emoji_button".into(), json!(self.emoji_button));
         m.insert("emoji_hover".into(), json!(self.emoji_hover));

@@ -5,6 +5,7 @@
 //! It records from the mic picked on Settings › Voice, or the system's default.
 
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
@@ -94,10 +95,175 @@ pub fn level(pcm: &[u8]) -> f32 {
     ((20.0 * rms.log10() + 60.0) / 60.0).clamp(0.0, 1.0) as f32
 }
 
+/// How long the mic waits before it tries again while the device is busy: another app,
+/// or loom's own meter letting it go, can hold it for a moment. Three more tries, under
+/// a second in all, since the click waits for them.
+const BUSY_WAITS: [Duration; 3] = [
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+];
+
+/// How long dropping a Mic waits for its stream to close, so the next one can open the
+/// device.
+const LET_GO: Duration = Duration::from_millis(500);
+
+/// The ALSA devices that reach the sound server, PipeWire's or PulseAudio's, which shares
+/// the mic with every app. With no mic picked, loom records through the first of them
+/// that's there, and through ALSA's `default` after them, which on some systems is the
+/// card itself, and a card takes one app at a time (#748).
+#[cfg(target_os = "linux")]
+const SHARED: &[&str] = &["alsa:pipewire", "alsa:pulse"];
+#[cfg(not(target_os = "linux"))]
+const SHARED: &[&str] = &[];
+
+/// Where the mic is opened from: the device picked, one of the sound server's, or
+/// cpal's default.
+#[derive(Debug, PartialEq, Eq)]
+enum Way<D> {
+    Picked(D),
+    Shared(D),
+    Default,
+}
+
+/// The ways to open the mic, in the order they're tried, and whether the picked one
+/// wasn't there. `find` gives the input with an id while it's plugged in. A picked mic
+/// is the only way while it's there; otherwise the `shared` ones that are there, then
+/// the default.
+fn ways<D>(
+    picked: Option<&str>,
+    shared: &[&str],
+    find: impl Fn(&str) -> Option<D>,
+) -> (Vec<Way<D>>, bool) {
+    if let Some(d) = picked.and_then(&find) {
+        return (vec![Way::Picked(d)], false);
+    }
+    let mut out: Vec<Way<D>> = shared
+        .iter()
+        .filter_map(|id| find(id))
+        .map(Way::Shared)
+        .collect();
+    out.push(Way::Default);
+    (out, picked.is_some())
+}
+
+/// Opens the first of `ways` that opens. While one of them was busy, all of them are
+/// tried again after each of `waits`; otherwise, or once the waits are over, it gives
+/// the error to say: a busy one's, or the last one's.
+fn first_open<W, T, E>(
+    ways: &[W],
+    waits: &[Duration],
+    mut open: impl FnMut(&W) -> Result<T, E>,
+    is_busy: impl Fn(&E) -> bool,
+    mut wait: impl FnMut(Duration),
+) -> Result<T, E> {
+    let mut waits = waits.iter();
+    loop {
+        let mut busy = None;
+        let mut last = None;
+        for w in ways {
+            match open(w) {
+                Ok(t) => return Ok(t),
+                Err(e) if is_busy(&e) => busy = Some(e),
+                Err(e) => last = Some(e),
+            }
+        }
+        match (busy, waits.next()) {
+            (Some(_), Some(&w)) => wait(w),
+            (Some(e), None) => return Err(e),
+            (None, _) => return Err(last.expect("there's always a way to open the mic")),
+        }
+    }
+}
+
+/// Why the mic didn't open, in words, and whether it was busy, which is worth another try.
+#[derive(Debug)]
+struct Failed {
+    busy: bool,
+    said: String,
+}
+
+fn failed_from(kind: cpal::ErrorKind, msg: &str) -> Failed {
+    if kind == cpal::ErrorKind::DeviceNotAvailable || msg.contains("560947818") {
+        return Failed::said("There's no mic.");
+    }
+    Failed {
+        busy: kind == cpal::ErrorKind::DeviceBusy,
+        said: format!("The mic didn't start: {msg}"),
+    }
+}
+
+impl From<cpal::Error> for Failed {
+    fn from(e: cpal::Error) -> Self {
+        let msg = e.to_string();
+        failed_from(e.kind(), &msg)
+    }
+}
+
+impl Failed {
+    fn said(said: impl Into<String>) -> Self {
+        Failed {
+            busy: false,
+            said: said.into(),
+        }
+    }
+}
+
+/// Opens `device` and starts it, its pieces going to `to`: the stream, its rate and its
+/// channels.
+fn open(device: &cpal::Device, to: Sender<Vec<u8>>) -> Result<(cpal::Stream, u32, u16), Failed> {
+    let config = device.default_input_config()?;
+    let rate = config.sample_rate();
+    let channels = config.channels();
+    let bytes = (rate as usize / 10) * channels as usize * 2;
+    let mut gather = Gather {
+        piece: Vec::with_capacity(bytes),
+        bytes,
+        to,
+    };
+    let on_error = |e| eprintln!("loom: the mic: {e}");
+    let stream = match config.sample_format() {
+        cpal::SampleFormat::I16 => device.build_input_stream(
+            config.into(),
+            move |data: &[i16], _: &_| gather.take(data.iter().copied()),
+            on_error,
+            None,
+        ),
+        cpal::SampleFormat::U16 => device.build_input_stream(
+            config.into(),
+            move |data: &[u16], _: &_| gather.take(data.iter().map(|&s| (s as i32 - 32768) as i16)),
+            on_error,
+            None,
+        ),
+        cpal::SampleFormat::I32 => device.build_input_stream(
+            config.into(),
+            move |data: &[i32], _: &_| gather.take(data.iter().map(|&s| (s >> 16) as i16)),
+            on_error,
+            None,
+        ),
+        cpal::SampleFormat::F32 => device.build_input_stream(
+            config.into(),
+            move |data: &[f32], _: &_| gather.take(data.iter().map(|&s| f32_to_i16(s))),
+            on_error,
+            None,
+        ),
+        other => {
+            return Err(Failed::said(format!(
+                "The mic gives {other} samples, which loom can't read."
+            )))
+        }
+    }?;
+    stream.play()?;
+    Ok((stream, rate, channels))
+}
+
 /// The mic while it records: what it heard comes out of `chunks`, each 16-bit
-/// little-endian PCM at `rate`, `channels` interleaved. Dropping it stops it.
+/// little-endian PCM at `rate`, `channels` interleaved. Dropping it stops it, and waits
+/// a moment for the device to close, so the next mic can open it.
 pub struct Mic {
     stop: Sender<()>,
+    /// Ends once the stream's thread has closed it.
+    closed: Receiver<()>,
     pub chunks: Receiver<Vec<u8>>,
     pub rate: u32,
     pub channels: u16,
@@ -146,10 +312,12 @@ impl Drop for Gather {
 
 impl Mic {
     /// Starts the mic `picked` (an `Input`'s id), or the default with none or while
-    /// that one isn't plugged in, or says why it can't.
+    /// that one isn't plugged in, or says why it can't. The default goes through the
+    /// sound server on Linux, and a busy device is tried again for under a second.
     pub fn start(picked: Option<&str>) -> Result<Mic, String> {
         let picked = picked.map(String::from);
         let (stop, stopped) = channel::<()>();
+        let (closing, closed) = channel::<()>();
         let (to, chunks) = channel::<Vec<u8>>();
         type Opened = (u32, u16, String, bool);
         let (said, opened) = channel::<Result<Opened, String>>();
@@ -158,84 +326,49 @@ impl Mic {
             .name("loom-mic".into())
             .spawn(move || {
                 let host = cpal::default_host();
-                let chosen = picked
-                    .as_deref()
-                    .and_then(|id| id.parse::<cpal::DeviceId>().ok())
-                    .and_then(|id| host.device_by_id(&id))
-                    .filter(DeviceTrait::supports_input);
-                let fell_back = picked.is_some() && chosen.is_none();
-                let Some(device) = chosen.or_else(|| host.default_input_device()) else {
-                    let _ = said.send(Err("There's no mic.".into()));
-                    return;
+                let find = |id: &str| {
+                    id.parse::<cpal::DeviceId>()
+                        .ok()
+                        .and_then(|id| host.device_by_id(&id))
+                        .filter(DeviceTrait::supports_input)
                 };
-                let name = input_name(&device).unwrap_or_else(|| "Mic".into());
-                let config = match device.default_input_config() {
-                    Ok(c) => c,
-                    Err(e) => {
-                        let _ = said.send(Err(format!("The mic didn't start: {e}")));
-                        return;
-                    }
-                };
-                let rate = config.sample_rate();
-                let channels = config.channels();
-                let bytes = (rate as usize / 10) * channels as usize * 2;
-                let mut gather = Gather {
-                    piece: Vec::with_capacity(bytes),
-                    bytes,
-                    to,
-                };
-                let on_error = |e| eprintln!("loom: the mic: {e}");
-                let stream = match config.sample_format() {
-                    cpal::SampleFormat::I16 => device.build_input_stream(
-                        config.into(),
-                        move |data: &[i16], _: &_| gather.take(data.iter().copied()),
-                        on_error,
-                        None,
-                    ),
-                    cpal::SampleFormat::U16 => device.build_input_stream(
-                        config.into(),
-                        move |data: &[u16], _: &_| {
-                            gather.take(data.iter().map(|&s| (s as i32 - 32768) as i16))
-                        },
-                        on_error,
-                        None,
-                    ),
-                    cpal::SampleFormat::I32 => device.build_input_stream(
-                        config.into(),
-                        move |data: &[i32], _: &_| {
-                            gather.take(data.iter().map(|&s| (s >> 16) as i16))
-                        },
-                        on_error,
-                        None,
-                    ),
-                    cpal::SampleFormat::F32 => device.build_input_stream(
-                        config.into(),
-                        move |data: &[f32], _: &_| gather.take(data.iter().map(|&s| f32_to_i16(s))),
-                        on_error,
-                        None,
-                    ),
-                    other => {
-                        let _ = said.send(Err(format!(
-                            "The mic gives {other} samples, which loom can't read."
-                        )));
-                        return;
-                    }
-                };
-                let stream = match stream {
+                let (ways, fell_back) = ways(picked.as_deref(), SHARED, find);
+                let default = || host.default_input_device();
+                let started = first_open(
+                    &ways,
+                    &BUSY_WAITS,
+                    |way| {
+                        // The default's name, through the sound server too, as the
+                        // server records from the system's default.
+                        let (device, name) = match way {
+                            Way::Picked(d) => (d.clone(), input_name(d)),
+                            Way::Shared(d) => (d.clone(), default().as_ref().and_then(input_name)),
+                            Way::Default => {
+                                let d = default().ok_or_else(|| Failed::said("There's no mic."))?;
+                                let name = input_name(&d);
+                                (d, name)
+                            }
+                        };
+                        let (stream, rate, channels) = open(&device, to.clone())?;
+                        Ok((stream, rate, channels, name.unwrap_or_else(|| "Mic".into())))
+                    },
+                    |f: &Failed| f.busy,
+                    std::thread::sleep,
+                );
+                // Only the stream's own sender is left, so `chunks` ends with it.
+                drop(to);
+                let (stream, rate, channels, name) = match started {
                     Ok(s) => s,
-                    Err(e) => {
-                        let _ = said.send(Err(format!("The mic didn't start: {e}")));
+                    Err(f) => {
+                        let _ = said.send(Err(f.said));
                         return;
                     }
                 };
-                if let Err(e) = stream.play() {
-                    let _ = said.send(Err(format!("The mic didn't start: {e}")));
-                    return;
-                }
                 let _ = said.send(Ok((rate, channels, name, fell_back)));
                 // Until it's stopped, or the Mic is dropped.
                 let _ = stopped.recv();
                 drop(stream);
+                drop(closing);
             })
             .map_err(|e| format!("The mic didn't start: {e}"))?;
         let (rate, channels, name, fell_back) = opened
@@ -243,6 +376,7 @@ impl Mic {
             .map_err(|_| "The mic didn't start.".to_string())??;
         Ok(Mic {
             stop,
+            closed,
             chunks,
             rate,
             channels,
@@ -253,18 +387,30 @@ impl Mic {
 
     /// The `voice.audio` frames for what the mic heard since the last call.
     pub fn frames(&self) -> Vec<serde_json::Value> {
+        self.frames_with_levels().0
+    }
+
+    /// The `voice.audio` frames and ~50 ms RMS levels for the composer's waveform.
+    pub fn frames_with_levels(&self) -> (Vec<serde_json::Value>, Vec<f32>) {
         use base64::Engine;
-        self.chunks
-            .try_iter()
-            .map(|pcm| {
-                serde_json::json!({
-                    "t": "voice.audio",
-                    "pcm": base64::engine::general_purpose::STANDARD.encode(pcm),
-                    "rate": self.rate,
-                    "channels": self.channels,
-                })
-            })
-            .collect()
+        let mut frames = Vec::new();
+        let mut levels = Vec::new();
+        for pcm in self.chunks.try_iter() {
+            let mid = (pcm.len() / 4) * 2;
+            if mid > 0 && mid < pcm.len() {
+                levels.push(level(&pcm[..mid]));
+                levels.push(level(&pcm[mid..]));
+            } else {
+                levels.push(level(&pcm));
+            }
+            frames.push(serde_json::json!({
+                "t": "voice.audio",
+                "pcm": base64::engine::general_purpose::STANDARD.encode(pcm),
+                "rate": self.rate,
+                "channels": self.channels,
+            }));
+        }
+        (frames, levels)
     }
 
     /// Stops the mic, and gives the last of what it heard.
@@ -288,6 +434,15 @@ impl Mic {
     }
 }
 
+impl Drop for Mic {
+    /// Stops the stream and waits, for `LET_GO` at most, until its thread has closed the
+    /// device, so a mic started next, such as dictation's after the meter's, finds it free.
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        let _ = self.closed.recv_timeout(LET_GO);
+    }
+}
+
 /// Plays speech the core wrote (`core.speak`), in place of what's playing.
 pub fn speak(file: &str) {
     match std::fs::read(file) {
@@ -303,7 +458,165 @@ pub fn hush() {
 
 #[cfg(test)]
 mod tests {
-    use super::{f32_to_i16, level, Gather, Input, Inputs};
+    use super::{
+        f32_to_i16, first_open, level, ways, Failed, Gather, Input, Inputs, Way, BUSY_WAITS,
+    };
+    use std::time::Duration;
+
+    const LINUX: &[&str] = &["alsa:pipewire", "alsa:pulse"];
+
+    /// A `find` over the inputs `there`.
+    fn among<'a>(there: &'a [&'a str]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |id| there.contains(&id).then(|| id.to_string())
+    }
+
+    #[test]
+    fn the_default_goes_through_the_sound_server_first() {
+        let there = ["alsa:hw:CARD=0,DEV=0", "alsa:pulse", "alsa:pipewire"];
+        let (w, fell_back) = ways(None, LINUX, among(&there));
+        assert_eq!(
+            w,
+            vec![
+                Way::Shared("alsa:pipewire".to_string()),
+                Way::Shared("alsa:pulse".to_string()),
+                Way::Default
+            ]
+        );
+        assert!(!fell_back);
+        // Only the ones that are there, and the default always last.
+        let (w, _) = ways(None, LINUX, among(&["alsa:pulse"]));
+        assert_eq!(w, vec![Way::Shared("alsa:pulse".to_string()), Way::Default]);
+        let (w, _) = ways(None, LINUX, among(&[]));
+        assert_eq!(w, vec![Way::Default]);
+        // Elsewhere the default is the system's own.
+        let (w, _) = ways(None, &[], among(&there));
+        assert_eq!(w, vec![Way::Default]);
+    }
+
+    #[test]
+    fn a_picked_mic_is_the_only_way_while_it_is_there() {
+        let there = ["alsa:hw:CARD=1,DEV=0", "alsa:pipewire"];
+        let (w, fell_back) = ways(Some("alsa:hw:CARD=1,DEV=0"), LINUX, among(&there));
+        assert_eq!(w, vec![Way::Picked("alsa:hw:CARD=1,DEV=0".to_string())]);
+        assert!(!fell_back);
+        // Unplugged: the default, through the sound server, and it says it fell back.
+        let (w, fell_back) = ways(Some("alsa:hw:CARD=2,DEV=0"), LINUX, among(&there));
+        assert_eq!(
+            w,
+            vec![Way::Shared("alsa:pipewire".to_string()), Way::Default]
+        );
+        assert!(fell_back);
+    }
+
+    #[test]
+    fn only_a_busy_mic_is_worth_another_try() {
+        let busy = Failed::from(cpal::Error::from(cpal::ErrorKind::DeviceBusy));
+        assert!(busy.busy);
+        assert_eq!(
+            busy.said,
+            "The mic didn't start: The requested device is temporarily busy. \
+             Another application or stream may be using it."
+        );
+        for kind in [
+            cpal::ErrorKind::DeviceNotAvailable,
+            cpal::ErrorKind::PermissionDenied,
+            cpal::ErrorKind::UnsupportedConfig,
+        ] {
+            assert!(!Failed::from(cpal::Error::from(kind)).busy, "{kind:?}");
+        }
+        assert!(!Failed::said("There's no mic.").busy);
+    }
+
+    #[test]
+    fn a_busy_mic_is_tried_again_for_under_a_second() {
+        assert!(BUSY_WAITS.iter().sum::<Duration>() < Duration::from_secs(1));
+        // Busy twice, then free.
+        let mut tries = 0;
+        let mut waited = Vec::new();
+        let got = first_open(
+            &["default"],
+            &BUSY_WAITS,
+            |_| {
+                tries += 1;
+                if tries < 3 {
+                    Err("busy")
+                } else {
+                    Ok(tries)
+                }
+            },
+            |e| *e == "busy",
+            |d| waited.push(d),
+        );
+        assert_eq!(got, Ok(3));
+        assert_eq!(waited, BUSY_WAITS[..2].to_vec());
+        // Busy every time: each wait, then the busy error.
+        let mut tries = 0;
+        let mut waited = Vec::new();
+        let got: Result<(), _> = first_open(
+            &["default"],
+            &BUSY_WAITS,
+            |_| {
+                tries += 1;
+                Err("busy")
+            },
+            |e| *e == "busy",
+            |d| waited.push(d),
+        );
+        assert_eq!(got, Err("busy"));
+        assert_eq!(tries, 1 + BUSY_WAITS.len());
+        assert_eq!(waited, BUSY_WAITS.to_vec());
+    }
+
+    #[test]
+    fn a_mic_that_fails_otherwise_says_so_at_once() {
+        let mut tries = 0;
+        let mut waited = 0;
+        let got: Result<(), _> = first_open(
+            &["pipewire", "default"],
+            &BUSY_WAITS,
+            |w| {
+                tries += 1;
+                Err(format!("{w} is gone"))
+            },
+            |e: &String| e.contains("busy"),
+            |_| waited += 1,
+        );
+        // The last way's error, with no wait.
+        assert_eq!(got, Err("default is gone".to_string()));
+        assert_eq!((tries, waited), (2, 0));
+    }
+
+    #[test]
+    fn the_next_way_is_tried_before_waiting() {
+        // The sound server isn't running, and the default is busy once.
+        let mut opened = Vec::new();
+        let mut busy_once = true;
+        let got = first_open(
+            &["pipewire", "default"],
+            &BUSY_WAITS,
+            |w| {
+                opened.push(*w);
+                match *w {
+                    "pipewire" => Err("refused"),
+                    _ if std::mem::take(&mut busy_once) => Err("busy"),
+                    w => Ok(w),
+                }
+            },
+            |e| *e == "busy",
+            |_| {},
+        );
+        assert_eq!(got, Ok("default"));
+        assert_eq!(opened, ["pipewire", "default", "pipewire", "default"]);
+        // Busy beats a plain failure in what's said.
+        let got: Result<(), _> = first_open(
+            &["pipewire", "default"],
+            &[],
+            |w| Err(if *w == "pipewire" { "busy" } else { "gone" }),
+            |e| *e == "busy",
+            |_| {},
+        );
+        assert_eq!(got, Err("busy"));
+    }
 
     #[test]
     fn the_meter_reads_by_loudness() {
@@ -337,6 +650,16 @@ mod tests {
             name: "Headset".into(),
         };
         assert_eq!(inputs.in_use(Some(&gone)).as_deref(), Some("Laptop Mic"));
+    }
+
+    #[test]
+    fn coreaudio_bad_object_says_no_mic() {
+        let failed = super::failed_from(
+            cpal::ErrorKind::Other,
+            "An error unknown to the coreaudio-rs API occurred, OSStatus: 560947818",
+        );
+        assert!(!failed.busy);
+        assert_eq!(failed.said, "There's no mic.");
     }
 
     #[test]

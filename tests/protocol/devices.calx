@@ -131,6 +131,11 @@ fn run(i: Instance, pc: mut Core) ! Error {
     try post(app, conversation.copy(), "m_1", String("/mcp list_devices"))
     let listed = try reply_in(mut app, conversation.copy())
     try check(listed.contains("Desk PC") and listed.contains(#""run_command":"ask""#) and not listed.contains("Laptop"), "an agent lists the devices that offer tools, and how")
+    // This PC's app lends no mouse and keys: the agent hears so, and why (#749).
+    try check(listed.contains("Desk PC can't lend you its mouse and keys: only loom's desktop app"), "list_devices says a device whose app lends no mouse and keys can't, and why")
+    try post(app, conversation.copy(), "m_10", String(#"/mcp use_device {"device":"Desk PC","tool":"control","args":{"why":"Click OK"}}"#))
+    let no_control = try reply_in(mut app, conversation.copy())
+    try check(no_control.starts_with("use_device failed") and no_control.contains("Desk PC can't lend you its mouse and keys") and no_control.contains("Its other tools, as list_devices gives them, still work"), "and taking them there says why it can't, not that only the agent's own computer can be used")
 
     let folder = (try fs.temp_dir()).replace("\\", "/")
     let file = "{folder}/note.txt"
