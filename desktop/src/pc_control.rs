@@ -204,44 +204,68 @@ impl Input {
             .ok_or_else(|| "This PC's mouse and keys can't be reached.".to_string())
     }
 
+    fn with_enigo<T>(
+        &mut self,
+        f: impl FnOnce(&mut enigo::Enigo) -> Result<T, String>,
+    ) -> Result<T, String> {
+        sys::run_input(|| {
+            let enigo = self.enigo()?;
+            f(enigo)
+        })
+    }
+
     /// One of the core's events. Points are the screen's pixels, made enigo's: a Mac's
     /// points, Wayland's layout.
     fn event(&mut self, e: &Value, (sw, sh): (u32, u32)) -> Result<(), String> {
         use enigo::{Axis, Coordinate, Direction, Keyboard, Mouse};
-        let enigo = self.enigo()?;
         let done = |r: enigo::InputResult<()>| r.map_err(|e| format!("It didn't go through: {e}"));
         match e["do"].as_str().unwrap_or_default() {
             "move" => {
-                let (ew, eh) = enigo.main_display().unwrap_or((sw as i32, sh as i32));
-                let x = (e["x"].as_i64().unwrap_or(0) * ew as i64 / sw.max(1) as i64) as i32;
-                let y = (e["y"].as_i64().unwrap_or(0) * eh as i64 / sh.max(1) as i64) as i32;
                 let (dx, dy) = sys::input_origin();
-                done(enigo.move_mouse(x + dx, y + dy, Coordinate::Abs))
+                let ex = e["x"].as_i64().unwrap_or(0);
+                let ey = e["y"].as_i64().unwrap_or(0);
+                self.with_enigo(|enigo| {
+                    let (ew, eh) = enigo.main_display().unwrap_or((sw as i32, sh as i32));
+                    let x = (ex * ew as i64 / sw.max(1) as i64) as i32;
+                    let y = (ey * eh as i64 / sh.max(1) as i64) as i32;
+                    done(enigo.move_mouse(x + dx, y + dy, Coordinate::Abs))
+                })
             }
             "click" => {
                 let b = button(e)?;
                 for _ in 0..e["count"].as_u64().unwrap_or(1).clamp(1, 3) {
-                    done(enigo.button(b, Direction::Click))?;
+                    self.with_enigo(|enigo| done(enigo.button(b, Direction::Click)))?;
                     std::thread::sleep(std::time::Duration::from_millis(60));
                 }
                 Ok(())
             }
-            "press" => done(enigo.button(button(e)?, Direction::Press)),
-            "release" => done(enigo.button(button(e)?, Direction::Release)),
+            "press" => {
+                let b = button(e)?;
+                self.with_enigo(|enigo| done(enigo.button(b, Direction::Press)))
+            }
+            "release" => {
+                let b = button(e)?;
+                self.with_enigo(|enigo| done(enigo.button(b, Direction::Release)))
+            }
             "scroll" => {
                 let (dx, dy) = (
                     e["dx"].as_i64().unwrap_or(0) as i32,
                     e["dy"].as_i64().unwrap_or(0) as i32,
                 );
-                if dy != 0 {
-                    done(enigo.scroll(dy, Axis::Vertical))?;
-                }
-                if dx != 0 {
-                    done(enigo.scroll(dx, Axis::Horizontal))?;
-                }
-                Ok(())
+                self.with_enigo(|enigo| {
+                    if dy != 0 {
+                        done(enigo.scroll(dy, Axis::Vertical))?;
+                    }
+                    if dx != 0 {
+                        done(enigo.scroll(dx, Axis::Horizontal))?;
+                    }
+                    Ok(())
+                })
             }
-            "text" => done(enigo.text(e["text"].as_str().unwrap_or_default())),
+            "text" => {
+                let text = e["text"].as_str().unwrap_or_default();
+                self.with_enigo(|enigo| done(enigo.text(text)))
+            }
             "keys_down" | "keys_up" | "key" => {
                 let keys: Vec<enigo::Key> = e["keys"]
                     .as_array()
@@ -250,7 +274,9 @@ impl Input {
                     .iter()
                     .map(|k| key(k.as_str().unwrap_or_default()))
                     .collect::<Result<_, _>>()?;
-                match e["do"].as_str() {
+                let action = e["do"].as_str();
+                let repeat = e["repeat"].as_u64().unwrap_or(1).clamp(1, 50);
+                self.with_enigo(|enigo| match action {
                     Some("keys_down") => keys
                         .iter()
                         .try_for_each(|k| done(enigo.key(*k, Direction::Press))),
@@ -260,7 +286,7 @@ impl Input {
                         .try_for_each(|k| done(enigo.key(*k, Direction::Release))),
                     _ => {
                         let (held, last) = keys.split_at(keys.len().saturating_sub(1));
-                        for _ in 0..e["repeat"].as_u64().unwrap_or(1).clamp(1, 50) {
+                        for _ in 0..repeat {
                             for k in held {
                                 done(enigo.key(*k, Direction::Press))?;
                             }
@@ -273,9 +299,17 @@ impl Input {
                         }
                         Ok(())
                     }
-                }
+                })
             }
             other => Err(format!("This app can't do {other}.")),
+        }
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        if let Some(enigo) = self.enigo.take() {
+            sys::run_input(|| drop(enigo));
         }
     }
 }
