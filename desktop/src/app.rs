@@ -9961,15 +9961,13 @@ ACTA_KEY=secret:ACTA_KEY",
                 div()
                     .id("side-top")
                     .window_control_area(WindowControlArea::Drag)
-                    .h(px(layout::TITLEBAR))
-                    .pb(px(CORNER_INSET))
+                    .h(px(layout::TITLEBAR - CORNER_INSET - 8.))
                     .flex_none(),
             )
             .child(
                 div()
                     .mx(px(10.))
-                    .mt(px(-8.))
-                    .mb(px(14.))
+                    .mb(px(10.))
                     .min_h_0()
                     .flex_1()
                     .flex()
