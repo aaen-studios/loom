@@ -1903,14 +1903,15 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		border: none;
 		align-items: center;
 	}
-	/* On the rail the agents and + sit on the rail itself, with no box round them, from
-	   its top, under the server and settings (app.rs, rail). */
 	.app.railed .side-top {
 		justify-content: center;
-		height: auto;
 		padding: 0;
-		margin-bottom: 10px;
+		margin-top: auto;
+		border: 1px solid var(--line);
+		border-bottom: none;
+		border-radius: 22px 22px 0 0;
 		width: 58px;
+		background: var(--bg);
 	}
 	.side-top .bar .i { width: 19px; height: 19px; }
 	.app.railed .new-row { padding:8px; }
@@ -1926,21 +1927,12 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		scrollbar-width: none;
 		padding: 0 0 10px;
 		gap: 5px;
-	}
-	/* + right after the last of them, under a short line as each part has. */
-	.app.railed .new-row {
-		position: relative;
-		margin-top: 9px;
-	}
-	.app.railed .new-row::before {
-		content: '';
-		position: absolute;
-		top: -6px;
-		left: 50%;
-		width: 16px;
-		height: 1px;
-		translate: -50% 0;
-		background: var(--line-strong);
+		margin-bottom: auto;
+		border-radius: 0 0 22px 22px;
+		border: 1px solid var(--line);
+		border-top: none;
+		background: var(--bg);
+		box-shadow: 0 5px 7px -5px rgb(0 0 0 / 0.16);
 	}
 	/* On the rail a pinned agent is its thread, as every agent is, first, with a short line
 	   under them, then the list, a group chat its woven threads, and a short line before a

@@ -9949,8 +9949,6 @@ ACTA_KEY=secret:ACTA_KEY",
         } else {
             self.agent_list(width, cx)
         };
-        let server_open = self.popup.is_some_and(is_server);
-        let settings_open = self.popup.is_some() && !server_open;
         let search_shown = self.prefs.search || self.search_peek || searching;
         div()
             .w_full()
@@ -9965,16 +9963,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     .window_control_area(WindowControlArea::Drag)
                     .h(px(layout::TITLEBAR))
                     .pb(px(CORNER_INSET))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    // On a Mac, after the traffic lights.
-                    .pl(px(if self.lights { LIGHTS_END } else { space::S }))
-                    .pr(px(space::M))
-                    .child(self.active_server(server_open, cx))
-                    .child(self.gear(settings_open, cx))
-                    .children(self.update_icon(width < 230. || self.lights, cx))
-                    .child(div().flex_1()),
+                    .flex_none(),
             )
             .child(
                 div()
@@ -10441,7 +10430,6 @@ ACTA_KEY=secret:ACTA_KEY",
             .gap(px(5.0))
             .py(px(space::XS));
         let parts = self.model.rail_parts();
-        let any = parts.iter().any(|sec| !sec.items.is_empty());
         for (n, sec) in parts.iter().enumerate() {
             if n > 0 {
                 let line = div().w(px(space::L)).h(px(1.0)).bg(p.line_strong);
@@ -10473,9 +10461,6 @@ ACTA_KEY=secret:ACTA_KEY",
             }
         }
 
-        let server_open = self.popup.is_some_and(is_server);
-        let settings_open = self.popup.is_some() && !server_open;
-        let lights = self.lights;
         let body = div()
             .id("rail")
             .w(px(layout::RAIL))
@@ -10487,14 +10472,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 div()
                     .h(px(layout::TITLEBAR))
                     .pb(px(CORNER_INSET))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(3.))
-                    .when(!lights, |d| {
-                        d.child(self.active_server(server_open, cx))
-                            .child(self.gear(settings_open, cx))
-                    }),
+                    .flex_none(),
             )
             .child(
                 div()
@@ -10503,10 +10481,8 @@ ACTA_KEY=secret:ACTA_KEY",
                     .w_full()
                     .flex()
                     .flex_col()
+                    .justify_center()
                     .items_center()
-                    // The agents and + sit on the rail itself, with no box round them,
-                    // from its top, under the server and settings, + right after the last
-                    // of them under a short line, as each part has (#743).
                     .child(
                         div()
                             .w(px(58.))
@@ -10514,7 +10490,14 @@ ACTA_KEY=secret:ACTA_KEY",
                             .flex()
                             .flex_col()
                             .items_center()
-                            .child(self.bar_button(true, cx).mb(px(10.)))
+                            .py(px(8.))
+                            .border_1()
+                            .border_color(p.line)
+                            .shadow_sm()
+                            .rounded(px(22.))
+                            .bg(p.bg)
+                            .child(self.bar_button(true, cx))
+                            .child(div().w(px(22.)).h(px(1.)).my(px(7.)).bg(p.line))
                             .child(
                                 div()
                                     .id("rail-list")
@@ -10523,17 +10506,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                     .overflow_y_scroll()
                                     .child(list),
                             )
-                            .when(any, |d| {
-                                d.child(
-                                    div()
-                                        .w(px(space::L))
-                                        .h(px(1.0))
-                                        .mt(px(space::XS))
-                                        .mb(px(space::XS + 1.))
-                                        .flex_none()
-                                        .bg(p.line_strong),
-                                )
-                            })
+                            .child(div().w(px(22.)).h(px(1.)).my(px(5.)).bg(p.line))
                             .child(
                                 div()
                                     .id("rail-add")
@@ -35167,39 +35140,12 @@ impl Render for Loom {
         // control that opens the sidebar after them, its icon where the knot is in the
         // whole sidebar, and then the header.
         let room = self.header_room(ww, railed, window);
-        let head = if focused {
+        let header = if focused {
             div().flex_1()
         } else if live {
             self.live_header()
         } else {
             self.header(room, railed, window, cx)
-        };
-        let header = if railed && self.lights {
-            let server_open = self.popup.is_some_and(is_server);
-            let settings_open = self.popup.is_some() && !server_open;
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .items_center()
-                .relative()
-                .child(head)
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(px((LIGHTS_END - layout::RAIL).max(0.0)))
-                        .h_full()
-                        .pb(px(CORNER_INSET))
-                        .flex()
-                        .items_center()
-                        .gap(px(3.))
-                        .child(self.active_server(server_open, cx))
-                        .child(self.gear(settings_open, cx)),
-                )
-        } else {
-            head
         };
         // Drawn last, over the sheet that takes the pointer while it's open.
         // From a right-click in the sidebar, it opens at the pointer instead.
@@ -35294,6 +35240,28 @@ impl Render for Loom {
                         .absolute()
                         .left(px((k - 1.) * whole_w))
                         .top_0(),
+                )
+            })
+            .when(!live && !focused, |d| {
+                let server_open = self.popup.is_some_and(is_server);
+                let settings_open = self.popup.is_some() && !server_open;
+                let left = if self.lights { LIGHTS_END } else { space::S };
+                d.child(
+                    div()
+                        .id("corner-tools")
+                        .absolute()
+                        .top_0()
+                        .left(px(left))
+                        .h(px(layout::TITLEBAR))
+                        .pb(px(CORNER_INSET))
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .child(self.active_server(server_open, cx))
+                        .child(self.gear(settings_open, cx))
+                        .when(!railed, |d| {
+                            d.children(self.update_icon(whole_w < 230. || self.lights, cx))
+                        }),
                 )
             })
             // From the rail, the update popup comes out beside it, past the rail's edge.
