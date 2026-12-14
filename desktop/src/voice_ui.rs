@@ -913,7 +913,7 @@ impl Loom {
                     .soft_hover(transparent_black(), p.hover, None)
             })
             .tooltip(tip_text(self.mic_tip(hold)))
-            .child(Icon::new(Ico::Mic).size(px(20.)))
+            .child(Icon::new(Ico::Mic).size(px(16.)))
             .when(hold, |d| {
                 d.on_mouse_down(
                     MouseButton::Left,
@@ -946,114 +946,134 @@ impl Loom {
                 && std::env::var_os("LOOM_DICTATE").is_some())
     }
 
-    pub(super) fn recording_strip(&self, cx: &mut Context<Self>) -> Div {
+    /// Cancels dictation and drops whatever words it put into the composer.
+    pub(super) fn discard_dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).value();
+        if let Some(range) = self.model.voice.transcript_range(&text) {
+            self.composer.update(cx, |c, cx| {
+                c.set_selected_range(range, cx);
+                c.replace(String::new(), window, cx);
+            });
+        }
+        self.mic = None;
+        self.dictation_pause = None;
+        self.dictation_wave.clear();
+        self.heard.clear();
+        if let Some(frame) = self.model.voice.sent() {
+            self.send(frame);
+        }
+        cx.notify();
+    }
+
+    /// Inline right-to-left scrolling waveform (A1) that replaces the composer's text
+    /// input while dictating, keeping the composer's exact single-row height.
+    pub(super) fn dictation_wave_view(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
-        let seconds = self.dictation_start.elapsed().as_secs();
         let paused = self.dictation_pause.is_some();
-        let elapsed = self.dictation_pause.map_or(seconds, |at| {
-            at.duration_since(self.dictation_start).as_secs()
-        });
+        let samples: Vec<f32> = self.dictation_wave.iter().copied().collect();
+        let since = self.dictation_wave_at;
         let me = cx.entity_id();
-        let spool = canvas(
+        let wave = canvas(
             |_, _, _| {},
             move |bounds, _, window, cx| {
-                let t = if paused || cx.reduce_motion() {
-                    0.
-                } else {
-                    thread::now()
-                };
-                if !paused {
+                let reduce = cx.reduce_motion();
+                if !paused && !reduce {
                     window.on_next_frame(move |_, cx| cx.notify(me));
                 }
-                let at = |x: f32, y: f32| point(bounds.left() + px(x), bounds.top() + px(y));
-                let mut path = crate::loops::pen(1.7);
-                for y in [3., 17.] {
-                    path.move_to(at(3., y));
-                    path.line_to(at(17., y));
+                let w = bounds.size.width.as_f32();
+                let h = bounds.size.height.as_f32();
+                if w <= 4.0 || h <= 4.0 {
+                    return;
                 }
-                for x in [5., 15.] {
-                    path.move_to(at(x, 3.));
-                    path.line_to(at(x, 17.));
-                }
-                for y in [7., 10., 13.] {
-                    path.move_to(at(5., y));
-                    path.line_to(at(15., y - 2.));
-                }
-                path.move_to(at(15., 12.));
-                path.curve_to(at(24., 10. + (t * 7.).sin() * 3.), at(20., 15.));
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, p.ink);
+                let step = 5.0_f32;
+                let bar_w = 2.0_f32;
+                let count = (w / step).floor() as usize;
+                let cy = bounds.top().as_f32() + h * 0.5;
+                let frac = if paused || reduce {
+                    0.0
+                } else {
+                    (since.elapsed().as_secs_f32() / 0.05).clamp(0.0, 1.0)
+                };
+                let n = samples.len();
+                for i in 0..count {
+                    let from_right = count - 1 - i;
+                    let v = if from_right < n {
+                        samples[n - 1 - from_right]
+                    } else {
+                        0.0
+                    };
+                    let x =
+                        bounds.right().as_f32() - (from_right as f32 + 1.0) * step - frac * step;
+                    let rel_x = x - bounds.left().as_f32();
+                    if rel_x + bar_w < 0.0 || rel_x > w {
+                        continue;
+                    }
+                    let bh = (v * 26.0).clamp(2.0, (h - 6.0).max(2.0));
+                    let fade = (rel_x / 56.0).clamp(0.18, 1.0);
+                    let alpha = (0.28 + v * 0.72) * fade;
+                    let color = p.ink.opacity(alpha);
+                    window.paint_quad(
+                        fill(
+                            Bounds::new(point(px(x), px(cy - bh * 0.5)), size(px(bar_w), px(bh))),
+                            color,
+                        )
+                        .corner_radii(Corners::all(px(1.0))),
+                    );
                 }
             },
         )
-        .w(px(26.))
-        .h(px(20.));
+        .w_full()
+        .h(px(control::ICON_COMPOSER));
         div()
+            .id("dictate-wave")
+            .flex_1()
+            .min_w_0()
+            .h(px(control::ICON_COMPOSER))
             .flex()
             .items_center()
-            .gap(px(space::S))
-            .flex_wrap()
-            .border_t_1()
-            .border_color(p.line)
-            .pt(px(space::S))
-            .text_size(px(size::SMALL))
+            .overflow_hidden()
+            .px(px(space::XS))
+            .child(wave)
+    }
+
+    pub(super) fn dictation_discard_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let p = self.p;
+        div()
+            .id("dictate-discard")
+            .role(Role::Button)
+            .aria_label("Discard")
+            .size(px(control::ICON_COMPOSER))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
             .text_color(p.ink_2)
-            .child(spool)
-            .child(format!("{}:{:02}", elapsed / 60, elapsed % 60))
-            .child(div().flex_1())
-            .child(
-                self.small_button("dictate-discard", "Discard", false)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let text = this.composer.read(cx).value();
-                        if let Some(range) = this.model.voice.transcript_range(&text) {
-                            this.composer.update(cx, |c, cx| {
-                                c.set_selected_range(range, cx);
-                                c.replace(String::new(), window, cx);
-                            });
-                        }
-                        this.mic = None;
-                        this.dictation_pause = None;
-                        this.heard.clear();
-                        if let Some(frame) = this.model.voice.sent() {
-                            this.send(frame);
-                        }
-                        cx.notify();
-                    })),
-            )
-            .when(!self.prefs.hold_to_talk, |d| {
-                d.child(
-                    self.small_button(
-                        "dictate-pause",
-                        if paused { "Resume" } else { "Pause" },
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(at) = this.dictation_pause {
-                            match this.start_mic(cx) {
-                                Ok(mic) => {
-                                    this.dictation_start += at.elapsed();
-                                    this.dictation_pause = None;
-                                    this.mic = Some(mic);
-                                }
-                                Err(why) => {
-                                    this.model.notices.push(why);
-                                    this.take_notice(cx);
-                                }
-                            }
-                        } else if let Some(mic) = this.mic.take() {
-                            for f in mic.stop() {
-                                this.send(f);
-                            }
-                            this.dictation_pause = Some(Instant::now());
-                        }
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    self.small_button("dictate-keep", "Keep text", true)
-                        .on_click(cx.listener(|this, _, _, cx| this.stop_dictation(cx))),
-                )
-            })
+            .cursor_pointer()
+            .soft_hover(p.raised, p.hover, Some((p.ink_2, p.ink)))
+            .tooltip(tip("Discard"))
+            .child(Icon::new(Ico::X).size(px(15.)))
+            .on_click(cx.listener(|this, _, window, cx| this.discard_dictation(window, cx)))
+    }
+
+    pub(super) fn dictation_done_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let p = self.p;
+        div()
+            .id("dictate-keep")
+            .role(Role::Button)
+            .aria_label("Done")
+            .size(px(control::ICON_COMPOSER))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .soft_hover(p.button, motion::mix(p.button, p.bg, 0.18), None)
+            .text_color(p.button_ink)
+            .cursor_pointer()
+            .tooltip(tip("Done"))
+            .child(Icon::new(Ico::Check).size(px(16.)))
+            .on_click(cx.listener(|this, _, _, cx| this.stop_dictation(cx)))
     }
 
     /// The mic, or the shortcut, pressed without Hold to talk.
@@ -1084,6 +1104,8 @@ impl Loom {
                 let f = self.model.voice.listen(at);
                 self.send(f);
                 self.dictation_start = Instant::now();
+                self.dictation_wave.clear();
+                self.dictation_wave_at = Instant::now();
                 self.mic = Some(mic);
                 self.composer.update(cx, |c, cx| c.focus(window, cx));
             }
@@ -1129,7 +1151,7 @@ impl Loom {
         let Some(mic) = &self.mic else {
             return;
         };
-        let frames = mic.frames();
+        let (frames, levels) = mic.frames_with_levels();
         let ended = self.model.voice.dictating.is_none()
             || self
                 .model
@@ -1137,11 +1159,21 @@ impl Loom {
                 .dictating
                 .as_ref()
                 .is_some_and(|d| d.state == "failed" || d.state == "done");
+        if !levels.is_empty() {
+            for lvl in levels {
+                if self.dictation_wave.len() >= 180 {
+                    self.dictation_wave.pop_front();
+                }
+                self.dictation_wave.push_back(lvl);
+            }
+            self.dictation_wave_at = Instant::now();
+        }
         for f in frames {
             self.send(f);
         }
         if ended {
             self.mic = None;
+            self.dictation_wave.clear();
         }
     }
 

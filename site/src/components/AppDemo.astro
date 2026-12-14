@@ -1092,6 +1092,13 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 							>Message {flat.name}</span
 						></span
 					>
+					<canvas class="dictate-wave" data-wave hidden aria-hidden="true"></canvas>
+					<button type="button" class="icon-btn c dictate-btn discard" data-discard hidden aria-label="Discard" title="Discard"
+						><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button
+					>
+					<button type="button" class="send dictate-btn keep" data-keep hidden aria-label="Done" title="Done"
+						><svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></button
+					>
 					<!-- The smiley, which opens the emoji picker (app.rs, emoji_button). -->
 					<span class="icon-btn c" data-composer-emoji><svg class="i" viewBox="0 0 24 24" set:html={ICON.smile}/></span>
 					<!-- The mic, loom's own dictation: the words come in as they're said. -->
@@ -1108,10 +1115,6 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 						<svg class="i stop" viewBox="0 0 24 24"><rect width="14" height="14" x="5" y="5" rx="2"></rect></svg>
 						<svg class="i audio" viewBox="0 0 24 24"><path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3"/></svg>
 					</button>
-				</div>
-				<div class="recording" hidden>
-					<svg class="bobbin" viewBox="0 0 74 52" aria-hidden="true" set:html={BOBBIN}/>
-					<time>0:00</time><button type="button" data-discard>Discard</button><button type="button" data-pause>Pause</button><button type="button" data-keep>Keep text</button>
 				</div>
 			</div>
 			<div data-starters hidden>
@@ -4857,19 +4860,24 @@ const DRAFT_BODY = 'Hi Ingrid,\nThursday at 10 works for us. Someone will be in 
 		border-radius: 22px;
 		box-shadow: 0 2px 6px rgb(0 0 0 / 0.06);
 	}
-	.composer-tools, .recording:not([hidden]) {
+	.composer-tools {
 		display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
 		margin: 0 auto 4px; max-width: var(--space-column); color: var(--ink-2); font-size: 12px;
 	}
 	.composer-tools .i { width: 16px; height: 16px; }
 	.composer-tools select { font: inherit; cursor: pointer; color: inherit; background: transparent; border: none; }
-	.composer-row .icon-btn .i, .send .i:not(.stop) { width: 20px; height: 20px; }
+	.composer-row .icon-btn .i, .send .i:not(.stop) { width: 16px; height: 16px; }
 	.composer-row .i, .composer-tools .i, .msg-bar .i, .side-tools .i, .gear .i { stroke-width: 1.8; }
 	.composer .send { border-radius: 50%; }
-	.recording:not([hidden]) { width:100%; border-top:1px solid var(--line); padding-top: 6px; }
-	.recording time { margin-right:auto; }
-	.recording .i { width:26px; height:20px; }
-	.recording button, .folio-dialog button { cursor:pointer; color:var(--ink); padding:6px 10px; border-radius:10px; background:var(--bg); }
+	.composer-row.dictating .field,
+	.composer-row.dictating [data-composer-emoji],
+	.composer-row.dictating [data-mic],
+	.composer-row.dictating [data-main-btn] { display: none; }
+	.composer-row.dictating .icon-btn:first-child { opacity: 0.35; pointer-events: none; }
+	.dictate-wave:not([hidden]) { flex: 1; min-width: 0; height: 34px; display: block; }
+	.dictate-btn.discard { background: var(--raised); border-radius: 50%; }
+	.dictate-btn.keep { border-radius: 50%; }
+	.folio-dialog button { cursor:pointer; color:var(--ink); padding:6px 10px; border-radius:10px; background:var(--bg); }
 	.folio-shade:not([hidden]) {
 		position:absolute; inset:0; display:grid; place-items:center; z-index:12;
 		background:color-mix(in srgb,var(--bg) 36%,transparent); backdrop-filter:blur(5px);

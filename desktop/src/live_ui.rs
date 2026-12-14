@@ -9,7 +9,7 @@ use crate::model::live::{self as live_model, Live, Main, State as LiveState};
 use crate::model::voice::{self as voice_model, Tab};
 
 /// The main button's icons and how long one takes to swap.
-const ICON: f32 = 19.0;
+const ICON: f32 = 16.0;
 const ICON_SWAP: f32 = 0.13;
 
 /// The round buttons at the bottom, and the words' size.

@@ -898,6 +898,8 @@ pub struct Loom {
     live_sample: bool,
     dictation_start: Instant,
     dictation_pause: Option<Instant>,
+    dictation_wave: std::collections::VecDeque<f32>,
+    dictation_wave_at: Instant,
     /// Settings › Voice › Microphone: the system's inputs as last listed, a listing on
     /// its way and when the last was asked for, the mic its meter hears while the page
     /// shows the row, how loud that is and why it didn't start, and the picked mic
@@ -2432,6 +2434,8 @@ ACTA_KEY=secret:ACTA_KEY",
             live_sample: false,
             dictation_start: Instant::now(),
             dictation_pause: None,
+            dictation_wave: std::collections::VecDeque::with_capacity(180),
+            dictation_wave_at: Instant::now(),
             inputs: crate::voice::Inputs::default(),
             inputs_coming: None,
             inputs_asked: None,
@@ -2793,6 +2797,7 @@ ACTA_KEY=secret:ACTA_KEY",
         if let Some(cancel) = self.model.voice.sent() {
             self.mic = None;
             self.dictation_pause = None;
+            self.dictation_wave.clear();
             self.heard.clear();
             self.send(cancel);
         }
@@ -8953,8 +8958,13 @@ ACTA_KEY=secret:ACTA_KEY",
     /// Persistent Back arrow + Place/Brain pill in the title bar during onboarding.
     fn onboarding_bar(&self, signed_out: bool, first: bool, cx: &mut Context<Self>) -> Div {
         let p = self.p;
-        let pad_l = if self.lights { LIGHTS_PAD } else { space::M };
-        let bar = div().flex().items_center().gap(px(space::S)).pl(px(pad_l));
+        let pad_l = if self.lights { LIGHTS_END } else { space::M };
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(px(space::S))
+            .pl(px(pad_l))
+            .when(self.lights, |d| d.h_full().pb(px(CORNER_INSET)));
         let stop_drag = |d: Stateful<Div>| {
             d.occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -10481,8 +10491,10 @@ ACTA_KEY=secret:ACTA_KEY",
                     .flex()
                     .items_center()
                     .gap(px(3.))
-                    .child(self.active_server(server_open, cx))
-                    .child(self.gear(settings_open, cx)),
+                    .when(!lights, |d| {
+                        d.child(self.active_server(server_open, cx))
+                            .child(self.gear(settings_open, cx))
+                    }),
             )
             .child(
                 div()
@@ -10502,7 +10514,7 @@ ACTA_KEY=secret:ACTA_KEY",
                             .flex()
                             .flex_col()
                             .items_center()
-                            .when(!lights, |d| d.child(self.bar_button(true, cx).mb(px(10.))))
+                            .child(self.bar_button(true, cx).mb(px(10.)))
                             .child(
                                 div()
                                     .id("rail-list")
@@ -10547,37 +10559,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     ),
             )
             .pb(px(layout::TITLEBAR));
-        if !lights {
-            return div().h_full().child(body);
-        }
-        // A Mac's traffic lights reach past the rail, so the title bar crosses the window
-        // over it, as a Mac's does when its sidebar is put away, with the lights and the
-        // control at its start, and the rail begins under it, level with the chat.
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .id("rail-lights")
-                    .window_control_area(WindowControlArea::Drag)
-                    .w_full()
-                    .h(px(layout::TITLEBAR))
-                    .flex_none()
-                    .bg(p.bg)
-                    .border_b_1()
-                    .border_color(p.line),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .bg(p.side)
-                    .border_r_1()
-                    .border_color(p.line)
-                    .child(body),
-            )
+        div().h_full().child(body)
     }
 
     // --- The update icon (core/updates.calx decides; this draws it) ---
@@ -10892,11 +10874,20 @@ ACTA_KEY=secret:ACTA_KEY",
             .pr(px(space::XS))
             .relative()
             .when_some(update, |d, update| {
+                let x = if railed && self.lights {
+                    (LIGHTS_END - layout::RAIL).max(0.0)
+                        + control::SERVER
+                        + 3.0
+                        + control::ICON_SMALL
+                        + space::XS
+                } else {
+                    0.0
+                };
                 d.child(
                     div()
                         .absolute()
                         .top(px(CORNER_CENTER - 15.))
-                        .left_0()
+                        .left(px(x))
                         .child(update),
                 )
             });
@@ -11430,10 +11421,14 @@ ACTA_KEY=secret:ACTA_KEY",
         } else {
             WINDOW_BUTTONS
         };
-        // Where it starts: on a Mac beside the rail, past the lights, the control that
-        // opens the sidebar and its own short padding (`render`).
+        // Where it starts: on a Mac with the sidebar collapsed, past the lights,
+        // the server and settings sit beside them, then the header.
         let start = if railed && self.lights {
-            LIGHTS_PAD + control::ICON_SMALL + space::XS
+            (LIGHTS_END - layout::RAIL).max(0.0)
+                + control::SERVER
+                + 3.0
+                + control::ICON_SMALL
+                + space::XS
         } else if cfg!(target_os = "macos") && window.is_fullscreen() {
             // GPUI Kit's bar pads its start in full screen.
             0.75 * window.rem_size().as_f32() + space::L
@@ -15236,13 +15231,17 @@ ACTA_KEY=secret:ACTA_KEY",
                                             .cursor_pointer()
                                             .soft_hover(transparent_black(), p.hover, None)
                                             .when(plus_open, |d| d.bg(p.hover))
-                                            .when(!plus_open, |d| {
+                                            .when(!plus_open && !self.recording(), |d| {
                                                 d.tooltip(tip("Attach, skills and routines"))
                                             })
-                                            .child(Icon::new(Ico::Paperclip).size(px(20.)))
+                                            .when(self.recording(), |d| d.opacity(0.35))
+                                            .child(Icon::new(Ico::Paperclip).size(px(16.)))
                                             // A click on it shuts the menu, which the click
                                             // outside it did a moment before.
                                             .on_click(cx.listener(|this, _, window, cx| {
+                                                if this.recording() {
+                                                    return;
+                                                }
                                                 let just_shut =
                                                     this.plus_closed_at.is_some_and(|t| {
                                                         t.elapsed() < Duration::from_millis(300)
@@ -15255,184 +15254,219 @@ ACTA_KEY=secret:ACTA_KEY",
                                             })),
                                     ),
                                 )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        // For the suggested next message over the textarea.
-                                        .relative()
-                                        // The textarea pads its words itself: back over the
-                                        // gap, the clip sits as far from them as from the edge.
-                                        .when(!compact, |d| d.ml(px(-space::S)))
-                                        .text_size(px(size::COMPOSER))
-                                        // Before the textarea's own Paste, which would
-                                        // paste a copied file as its path.
-                                        // Copying gives the person's own emoji as :name:, with
-                                        // their tokens kept for a paste back in here (LOO-347).
-                                        .capture_action(cx.listener(|this, _: &CopyText, _, cx| {
-                                            if this.copy_composer(cx) {
-                                                cx.stop_propagation();
-                                            }
-                                        }))
-                                        .capture_action(cx.listener(
-                                            |this, _: &CutText, window, cx| {
-                                                if this.copy_composer(cx) {
-                                                    cx.stop_propagation();
-                                                    this.composer.update(cx, |c, cx| {
-                                                        c.replace("", window, cx)
-                                                    });
-                                                }
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &Paste, window, cx| {
-                                                if this.paste_files(cx) {
-                                                    cx.stop_propagation();
-                                                    return;
-                                                }
-                                                let item = cx.read_from_clipboard();
-                                                let text = item
-                                                    .as_ref()
-                                                    .and_then(|item| item.text())
-                                                    .unwrap_or_default();
-                                                // What was copied from here, with its emoji.
-                                                let kept =
-                                                    item.as_ref().and_then(|item| item.metadata());
-                                                if let Some(words) = crate::emoji::pasted(
-                                                    &text,
-                                                    kept.map(String::as_str),
-                                                ) {
-                                                    cx.stop_propagation();
-                                                    this.composer.update(cx, |c, cx| {
-                                                        c.replace(words, window, cx)
-                                                    });
-                                                    return;
-                                                }
-                                                // A card's link, with Acta connected, as its pill.
-                                                if let Some(url) = model::pasted_card(&text)
-                                                    .filter(|_| !this.model.acta_boards.is_empty())
-                                                {
-                                                    cx.stop_propagation();
-                                                    let url = url.to_string();
-                                                    this.composer.update(cx, |c, cx| {
-                                                        paste_card(c, &url, window, cx)
-                                                    });
-                                                    if let Some(f) = this.model.preview_card(&url) {
-                                                        this.send(f);
+                                .when(self.recording(), |d| {
+                                    d.child(self.dictation_wave_view(cx))
+                                        .child(self.dictation_discard_button(cx))
+                                        .child(self.dictation_done_button(cx))
+                                })
+                                .when(!self.recording(), |d| {
+                                    d.child(
+                                        div()
+                                            .flex_1()
+                                            // For the suggested next message over the textarea.
+                                            .relative()
+                                            // The textarea pads its words itself: back over the
+                                            // gap, the clip sits as far from them as from the edge.
+                                            .when(!compact, |d| d.ml(px(-space::S)))
+                                            .text_size(px(size::COMPOSER))
+                                            // Before the textarea's own Paste, which would
+                                            // paste a copied file as its path.
+                                            // Copying gives the person's own emoji as :name:, with
+                                            // their tokens kept for a paste back in here (LOO-347).
+                                            .capture_action(cx.listener(
+                                                |this, _: &CopyText, _, cx| {
+                                                    if this.copy_composer(cx) {
+                                                        cx.stop_propagation();
                                                     }
-                                                    cx.notify();
-                                                } else if let Some(url) = model::pasted_link(&text)
-                                                {
-                                                    cx.stop_propagation();
-                                                    let url = url.to_string();
-                                                    this.composer.update(cx, |c, cx| {
-                                                        paste_link(c, &url, window, cx)
-                                                    });
-                                                    if let Some(f) = this.model.preview_link(&url) {
-                                                        this.send(f);
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &CutText, window, cx| {
+                                                    if this.copy_composer(cx) {
+                                                        cx.stop_propagation();
+                                                        this.composer.update(cx, |c, cx| {
+                                                            c.replace("", window, cx)
+                                                        });
                                                     }
-                                                    cx.notify();
-                                                }
-                                            },
-                                        ))
-                                        // Ctrl+Shift+V (⌘⇧V): what's copied as plain text, a
-                                        // link too.
-                                        .on_action(cx.listener(
-                                            |this, _: &PastePlain, window, cx| {
-                                                let text = cx
-                                                    .read_from_clipboard()
-                                                    .and_then(|item| item.text())
-                                                    .unwrap_or_default();
-                                                if !text.is_empty() {
-                                                    this.composer.update(cx, |c, cx| {
-                                                        c.replace(text, window, cx)
-                                                    });
-                                                    this.track_mention(cx);
-                                                    this.track_emoji(window, cx);
-                                                    cx.notify();
-                                                }
-                                            },
-                                        ))
-                                        // The @ picker's keys and the emoji row's, before the
-                                        // textarea's own.
-                                        .capture_action(cx.listener(
-                                            |this, e: &Enter, window, cx| {
-                                                if !e.shift
-                                                    && !this.emoji_row_key(RowKey::Take, window, cx)
-                                                {
-                                                    this.mention_key(MentionKey::Take, window, cx)
-                                                }
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &IndentInline, window, cx| {
-                                                // Tab fills in the suggested next message.
-                                                if this.take_suggestion(window, cx) {
-                                                    cx.stop_propagation();
-                                                    return;
-                                                }
-                                                if !this.emoji_row_key(RowKey::Take, window, cx) {
-                                                    this.mention_key(MentionKey::Take, window, cx)
-                                                }
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &MoveLeft, window, cx| {
-                                                this.emoji_row_key(RowKey::Back, window, cx);
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &MoveRight, window, cx| {
-                                                this.emoji_row_key(RowKey::On, window, cx);
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &MoveUp, window, cx| {
-                                                if this.emoji_row_key(RowKey::Back, window, cx) {
-                                                    return;
-                                                }
-                                                this.mention_key(MentionKey::Up, window, cx);
-                                                this.composer_up(window, cx)
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &MoveDown, window, cx| {
-                                                if !this.emoji_row_key(RowKey::On, window, cx) {
-                                                    this.mention_key(MentionKey::Down, window, cx)
-                                                }
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &Escape, window, cx| {
-                                                if this.emoji_row_key(RowKey::Shut, window, cx) {
-                                                    return;
-                                                }
-                                                // Esc sets the suggested next message aside.
-                                                if this.ghost_shown {
-                                                    this.model.set_suggestion_aside();
-                                                    cx.stop_propagation();
-                                                    cx.notify();
-                                                    return;
-                                                }
-                                                let open = this.mention.is_some();
-                                                this.mention_key(MentionKey::Shut, window, cx);
-                                                if !open {
-                                                    this.composer_escape(cx)
-                                                }
-                                            },
-                                        ))
-                                        .child(self.composer_textarea(cx))
-                                        .child(self.heard_overlay(cx))
-                                        .when_some(ghost, |d, words| {
-                                            d.child(self.suggestion_ghost(words))
-                                        }),
-                                )
-                                .when_some(emoji_button, |d, b| d.child(b.w(control_w)))
-                                // Dictation: loom's own, into the composer at the caret; then the
-                                // main button, voice mode, Send or Stop.
-                                .child(self.composer_mic(cx).w(control_w))
-                                .child(self.composer_main(main, cx)),
-                        )
-                        .when(self.recording(), |d| d.child(self.recording_strip(cx))),
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &Paste, window, cx| {
+                                                    if this.paste_files(cx) {
+                                                        cx.stop_propagation();
+                                                        return;
+                                                    }
+                                                    let item = cx.read_from_clipboard();
+                                                    let text = item
+                                                        .as_ref()
+                                                        .and_then(|item| item.text())
+                                                        .unwrap_or_default();
+                                                    // What was copied from here, with its emoji.
+                                                    let kept = item
+                                                        .as_ref()
+                                                        .and_then(|item| item.metadata());
+                                                    if let Some(words) = crate::emoji::pasted(
+                                                        &text,
+                                                        kept.map(String::as_str),
+                                                    ) {
+                                                        cx.stop_propagation();
+                                                        this.composer.update(cx, |c, cx| {
+                                                            c.replace(words, window, cx)
+                                                        });
+                                                        return;
+                                                    }
+                                                    // A card's link, with Acta connected, as its pill.
+                                                    if let Some(url) = model::pasted_card(&text)
+                                                        .filter(|_| {
+                                                            !this.model.acta_boards.is_empty()
+                                                        })
+                                                    {
+                                                        cx.stop_propagation();
+                                                        let url = url.to_string();
+                                                        this.composer.update(cx, |c, cx| {
+                                                            paste_card(c, &url, window, cx)
+                                                        });
+                                                        if let Some(f) =
+                                                            this.model.preview_card(&url)
+                                                        {
+                                                            this.send(f);
+                                                        }
+                                                        cx.notify();
+                                                    } else if let Some(url) =
+                                                        model::pasted_link(&text)
+                                                    {
+                                                        cx.stop_propagation();
+                                                        let url = url.to_string();
+                                                        this.composer.update(cx, |c, cx| {
+                                                            paste_link(c, &url, window, cx)
+                                                        });
+                                                        if let Some(f) =
+                                                            this.model.preview_link(&url)
+                                                        {
+                                                            this.send(f);
+                                                        }
+                                                        cx.notify();
+                                                    }
+                                                },
+                                            ))
+                                            // Ctrl+Shift+V (⌘⇧V): what's copied as plain text, a
+                                            // link too.
+                                            .on_action(cx.listener(
+                                                |this, _: &PastePlain, window, cx| {
+                                                    let text = cx
+                                                        .read_from_clipboard()
+                                                        .and_then(|item| item.text())
+                                                        .unwrap_or_default();
+                                                    if !text.is_empty() {
+                                                        this.composer.update(cx, |c, cx| {
+                                                            c.replace(text, window, cx)
+                                                        });
+                                                        this.track_mention(cx);
+                                                        this.track_emoji(window, cx);
+                                                        cx.notify();
+                                                    }
+                                                },
+                                            ))
+                                            // The @ picker's keys and the emoji row's, before the
+                                            // textarea's own.
+                                            .capture_action(cx.listener(
+                                                |this, e: &Enter, window, cx| {
+                                                    if !e.shift
+                                                        && !this.emoji_row_key(
+                                                            RowKey::Take,
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    {
+                                                        this.mention_key(
+                                                            MentionKey::Take,
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    }
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &IndentInline, window, cx| {
+                                                    // Tab fills in the suggested next message.
+                                                    if this.take_suggestion(window, cx) {
+                                                        cx.stop_propagation();
+                                                        return;
+                                                    }
+                                                    if !this.emoji_row_key(RowKey::Take, window, cx)
+                                                    {
+                                                        this.mention_key(
+                                                            MentionKey::Take,
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    }
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &MoveLeft, window, cx| {
+                                                    this.emoji_row_key(RowKey::Back, window, cx);
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &MoveRight, window, cx| {
+                                                    this.emoji_row_key(RowKey::On, window, cx);
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &MoveUp, window, cx| {
+                                                    if this.emoji_row_key(RowKey::Back, window, cx)
+                                                    {
+                                                        return;
+                                                    }
+                                                    this.mention_key(MentionKey::Up, window, cx);
+                                                    this.composer_up(window, cx)
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &MoveDown, window, cx| {
+                                                    if !this.emoji_row_key(RowKey::On, window, cx) {
+                                                        this.mention_key(
+                                                            MentionKey::Down,
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    }
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &Escape, window, cx| {
+                                                    if this.emoji_row_key(RowKey::Shut, window, cx)
+                                                    {
+                                                        return;
+                                                    }
+                                                    // Esc sets the suggested next message aside.
+                                                    if this.ghost_shown {
+                                                        this.model.set_suggestion_aside();
+                                                        cx.stop_propagation();
+                                                        cx.notify();
+                                                        return;
+                                                    }
+                                                    let open = this.mention.is_some();
+                                                    this.mention_key(MentionKey::Shut, window, cx);
+                                                    if !open {
+                                                        this.composer_escape(cx)
+                                                    }
+                                                },
+                                            ))
+                                            .child(self.composer_textarea(cx))
+                                            .child(self.heard_overlay(cx))
+                                            .when_some(ghost, |d, words| {
+                                                d.child(self.suggestion_ghost(words))
+                                            }),
+                                    )
+                                    .when_some(emoji_button, |d, b| d.child(b.w(control_w)))
+                                    // Dictation: loom's own, into the composer at the caret; then the
+                                    // main button, voice mode, Send or Stop.
+                                    .child(self.composer_mic(cx).w(control_w))
+                                    .child(self.composer_main(main, cx))
+                                }),
+                        ),
                 ),
         );
         let continue_button = match agent.as_ref() {
@@ -15710,7 +15744,48 @@ ACTA_KEY=secret:ACTA_KEY",
             .text_color(p.ink)
             .child("Pick a brain");
         if !self.model.programs_known {
-            return heading;
+            let mut skeleton = div()
+                .w_full()
+                .max_w(px(374.))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .rounded(px(16.))
+                .border_1()
+                .border_color(p.line)
+                .bg(p.bg);
+            for (i, (title_w, status_w)) in [(112.0, 56.0), (96.0, 64.0)].into_iter().enumerate() {
+                skeleton = skeleton.child(
+                    div()
+                        .h(px(66.))
+                        .px(px(19.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .when(i > 0, |d| d.border_t_1().border_color(p.line))
+                        .child(div().size(px(25.)).rounded(px(7.)).bg(p.raised))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().w(px(title_w)).h(px(12.)).rounded_full().bg(p.raised)),
+                        )
+                        .child(div().w(px(status_w)).h(px(10.)).rounded_full().bg(p.raised)),
+                );
+            }
+            return div()
+                .w_full()
+                .max_w(px(600.))
+                .min_h_0()
+                .px(px(20.))
+                .py(px(12.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(20.))
+                .child(heading.flex_none())
+                .child(skeleton);
         }
         if self.model.programs.is_empty() || self.make.browse_registry {
             return self.install_brain_step(cx);
@@ -35100,15 +35175,29 @@ impl Render for Loom {
             self.header(room, railed, window, cx)
         };
         let header = if railed && self.lights {
+            let server_open = self.popup.is_some_and(is_server);
+            let settings_open = self.popup.is_some() && !server_open;
             div()
                 .flex_1()
                 .min_w_0()
                 .h_full()
                 .flex()
                 .items_center()
-                .pl(px(LIGHTS_PAD))
-                .child(self.bar_button(true, cx))
-                .child(head.pl(px(space::XS)))
+                .relative()
+                .child(head)
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px((LIGHTS_END - layout::RAIL).max(0.0)))
+                        .h_full()
+                        .pb(px(CORNER_INSET))
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .child(self.active_server(server_open, cx))
+                        .child(self.gear(settings_open, cx)),
+                )
         } else {
             head
         };
@@ -35837,9 +35926,6 @@ pub(crate) const LIGHTS: (f32, f32) = (16.0, 17.0);
 const LIGHTS_END: f32 = LIGHTS.0 + 60.0 + LIGHTS.0;
 /// How wide a small icon is drawn, in its button.
 const ICON_GLYPH: f32 = 14.0;
-/// Beside the rail on a Mac, the room before the control that opens the sidebar, so its
-/// icon is where the knot is in the whole sidebar.
-const LIGHTS_PAD: f32 = LIGHTS_END - (control::ICON_SMALL - ICON_GLYPH) / 2.0 - layout::RAIL;
 /// How wide an extra-small icon is drawn, as a chevron.
 const CHEVRON: f32 = 12.0;
 /// The sound chip's level bars: four, each this wide and this tall at most, this far
