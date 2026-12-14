@@ -1229,6 +1229,8 @@ pub struct Loom {
     /// any popup: its words, since when, and whether it's good news rather than
     /// something that went wrong.
     notice: Option<(String, Instant, bool)>,
+    /// Inline actions on the current notice, such as Retry and Choose mic for a busy mic.
+    notice_act: Option<NoticeAct>,
     /// The star card (star_ui.rs): whether the whole sidebar shows, at whose foot it comes
     /// up, since when the app has been quiet enough for it, and whether a build from
     /// source started with LOOM_STAR has taken it as due.
@@ -2626,6 +2628,7 @@ ACTA_KEY=secret:ACTA_KEY",
             window: window.window_handle(),
             place,
             notice: None,
+            notice_act: None,
             star_room: false,
             star_quiet_since: None,
             star_forced: false,
@@ -4007,6 +4010,21 @@ ACTA_KEY=secret:ACTA_KEY",
         }
     }
 
+    /// Shows why the mic didn't start; when it's busy, the notice also offers Retry and
+    /// Choose mic.
+    pub(super) fn show_mic_error(
+        &mut self,
+        why: crate::voice::Failed,
+        act: NoticeAct,
+        cx: &mut Context<Self>,
+    ) {
+        self.model.notices.clear();
+        self.model.said.clear();
+        self.notice = Some((why.said, Instant::now(), false));
+        self.notice_act = why.busy.then_some(act);
+        cx.notify();
+    }
+
     /// Shows the newest notice from the model, and hides one that's been up its time.
     fn take_notice(&mut self, cx: &mut Context<Self>) {
         if let Some(words) = self.hub_mut().checked.take() {
@@ -4024,6 +4042,7 @@ ACTA_KEY=secret:ACTA_KEY",
             self.model.notices.clear();
             self.model.said.clear();
             self.notice = Some((words, Instant::now(), good));
+            self.notice_act = None;
             cx.notify();
         } else if self
             .notice
@@ -4031,6 +4050,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .is_some_and(|(_, at, _)| at.elapsed().as_secs_f32() > NOTICE_SECONDS)
         {
             self.notice = None;
+            self.notice_act = None;
             cx.notify();
         }
     }
@@ -5934,8 +5954,68 @@ ACTA_KEY=secret:ACTA_KEY",
                                 .tooltip(tip_text(words.clone()))
                                 .child(words),
                         )
+                        .when_some(self.notice_act, |d, act| {
+                            d.child(
+                                div()
+                                    .id("notice-retry")
+                                    .flex_none()
+                                    .px(px(space::S + 2.0))
+                                    .py(px(space::XS))
+                                    .rounded(px(radius::BUTTON))
+                                    .bg(p.button)
+                                    .text_color(p.button_ink)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .cursor_pointer()
+                                    .hover(|s| s.opacity(0.88))
+                                    .child("Retry")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.notice = None;
+                                        this.notice_act = None;
+                                        match act {
+                                            NoticeAct::Dictate => {
+                                                this.start_dictation(window, cx);
+                                            }
+                                            NoticeAct::Live => {
+                                                this.start_live(cx);
+                                            }
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("notice-mic")
+                                    .flex_none()
+                                    .px(px(space::S + 2.0))
+                                    .py(px(space::XS))
+                                    .rounded(px(radius::BUTTON))
+                                    .bg(p.raised_2)
+                                    .border_1()
+                                    .border_color(p.line)
+                                    .text_color(p.ink)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(p.hover))
+                                    .child("Choose mic")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.notice = None;
+                                        this.notice_act = None;
+                                        let tab = match act {
+                                            NoticeAct::Dictate => {
+                                                crate::model::voice::Tab::Dictation
+                                            }
+                                            NoticeAct::Live => crate::model::voice::Tab::Live,
+                                        };
+                                        this.open_voice(tab, cx);
+                                        cx.notify();
+                                    })),
+                            )
+                        })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.notice = None;
+                            this.notice_act = None;
                             cx.notify();
                         })),
                 ),
@@ -36136,6 +36216,13 @@ fn appear<E: Styled>(d: E, k: f32) -> E {
 const SPLASH_SECONDS: f32 = 1.6;
 
 /// How long a notice stays, unless it's clicked away.
+/// Inline actions shown on a notice (`toast`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NoticeAct {
+    Dictate,
+    Live,
+}
+
 const NOTICE_SECONDS: f32 = 8.0;
 /// How far past a message its hover reaches, for its time on the left and its buttons on
 /// the right.

@@ -176,8 +176,7 @@ impl Loom {
             match self.start_mic(cx) {
                 Ok(mic) => self.live_mic = Some(mic),
                 Err(why) => {
-                    self.model.notices.push(why);
-                    self.take_notice(cx);
+                    self.show_mic_error(why, NoticeAct::Live, cx);
                     self.end_live(cx);
                 }
             }

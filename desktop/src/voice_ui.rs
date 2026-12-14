@@ -1110,8 +1110,7 @@ impl Loom {
                 self.composer.update(cx, |c, cx| c.focus(window, cx));
             }
             Err(why) => {
-                self.model.notices.push(why);
-                self.take_notice(cx);
+                self.show_mic_error(why, NoticeAct::Dictate, cx);
             }
         }
         cx.notify();
