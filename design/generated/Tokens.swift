@@ -61,7 +61,7 @@ enum Tokens {
 
     enum Layout {
         static let sidebar: CGFloat = 260
-        static let rail: CGFloat = 96
+        static let rail: CGFloat = 88
         static let titlebar: CGFloat = 80
         static let settings: CGFloat = 600
         static let page: CGFloat = 520

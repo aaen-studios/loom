@@ -1028,7 +1028,7 @@ export function play(app: HTMLElement) {
 		showCard(false);
 		openPlus(false);
 		unreply();
-		if (!recording.hidden) mic?.click();
+		if (composerRow.classList.contains('dictating')) mic?.click();
 		drafts.set(chat, typed.textContent ?? '');
 		typed.textContent = drafts.get(to) ?? '';
 		preferences.set(chat, permission.selectedIndex);
@@ -1064,24 +1064,80 @@ export function play(app: HTMLElement) {
 		drawContext();
 		fitHeader();
 	};
-	// The mic: loom's own dictation (docs/voice.md, "Voice"), on Deepgram Nova-3, which streams. A click
-	// starts it, and the words come into the composer as they're said, each coming into focus
-	// (LOO-445), the last ones still faint until the engine keeps them and then turning to ink;
-	// another click stops it, and the words stay, all kept. With reduced motion they come all at once, with no blur or rise.
+	// The mic: loom's own dictation (docs/voice.md, "Voice"), on Deepgram Nova-3, which streams.
+	// While dictating, the composer keeps its single-row height and shows a right-to-left scrolling
+	// bar waveform in place of the text input, with Discard (X) and Done (check).
 	const mic = app.querySelector<HTMLElement>('[data-mic]');
-	const recording = app.querySelector<HTMLElement>('.recording')!;
-	const pause = recording.querySelector<HTMLButtonElement>('[data-pause]')!;
-	let timer = 0;
-	let seconds = 0;
-	recording.querySelector<HTMLButtonElement>('[data-keep]')!.onclick = () => mic?.click();
-	pause.onclick = () => {
-		pause.textContent = recording.classList.toggle('paused') ? 'Resume' : 'Pause';
+	const composerRow = app.querySelector<HTMLElement>('.composer-row')!;
+	const waveCanvas = composerRow.querySelector<HTMLCanvasElement>('[data-wave]')!;
+	const discardBtn = composerRow.querySelector<HTMLButtonElement>('[data-discard]')!;
+	const keepBtn = composerRow.querySelector<HTMLButtonElement>('[data-keep]')!;
+	let waveRaf = 0;
+	let waveSamples: number[] = [];
+	const stopWave = () => {
+		cancelAnimationFrame(waveRaf);
+		waveRaf = 0;
+		waveSamples = [];
 	};
+	const startWave = () => {
+		stopWave();
+		let t = 0;
+		let acc = 0;
+		let last = performance.now();
+		const stepWave = (now: number) => {
+			if (!composerRow.classList.contains('dictating')) return;
+			const dt = Math.min(0.05, (now - last) / 1000);
+			last = now;
+			acc += dt;
+			while (acc >= 0.05) {
+				acc -= 0.05;
+				t += 0.05;
+				const lvl = Math.min(1, Math.max(0.03, Math.abs(Math.sin(t * 5.2) * 0.55 + Math.sin(t * 11.4) * 0.35)));
+				waveSamples.push(lvl);
+				if (waveSamples.length > 160) waveSamples.shift();
+			}
+			const dpr = window.devicePixelRatio || 1;
+			const rect = waveCanvas.getBoundingClientRect();
+			const w = Math.max(1, Math.round(rect.width * dpr));
+			const h = Math.max(1, Math.round(rect.height * dpr));
+			if (waveCanvas.width !== w || waveCanvas.height !== h) {
+				waveCanvas.width = w;
+				waveCanvas.height = h;
+			}
+			const ctx = waveCanvas.getContext('2d');
+			if (ctx) {
+				ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+				ctx.clearRect(0, 0, rect.width, rect.height);
+				const ink = getComputedStyle(app).getPropertyValue('--ink').trim() || '#111113';
+				const step = 5;
+				const count = Math.floor(rect.width / step);
+				const cy = rect.height / 2;
+				const frac = acc / 0.05;
+				for (let i = 0; i < count; i++) {
+					const fromRight = count - 1 - i;
+					const v = fromRight < waveSamples.length ? waveSamples[waveSamples.length - 1 - fromRight] : 0;
+					const x = rect.width - (fromRight + 1) * step - frac * step;
+					if (x + 2 < 0 || x > rect.width) continue;
+					const bh = Math.max(2, v * 24);
+					const fade = Math.min(1, Math.max(0.18, x / 56));
+					ctx.globalAlpha = (0.28 + v * 0.72) * fade;
+					ctx.fillStyle = ink;
+					ctx.beginPath();
+					ctx.roundRect(x, cy - bh / 2, 2, bh, 1);
+					ctx.fill();
+				}
+				ctx.globalAlpha = 1;
+			}
+			waveRaf = requestAnimationFrame(stepWave);
+		};
+		waveRaf = requestAnimationFrame(stepWave);
+	};
+	keepBtn.onclick = () => mic?.click();
 	const HEARD = "Remind me to stretch after tonight's run";
 	let dictation = 0;
 	/** What this dictation has put in, a span a word, and the space before the first. */
 	let heard: HTMLElement | null = null;
-	recording.querySelector<HTMLButtonElement>('[data-discard]')!.onclick = () => {
+	discardBtn.onclick = () => {
 		heard?.remove();
 		mic?.click();
 	};
@@ -1106,20 +1162,16 @@ export function play(app: HTMLElement) {
 		const on = !mic.classList.contains('on');
 		mic.classList.toggle('on', on);
 		mic.setAttribute('aria-pressed', String(on));
+		composerRow.classList.toggle('dictating', on);
+		waveCanvas.hidden = !on;
+		discardBtn.hidden = !on;
+		keepBtn.hidden = !on;
 		const id = ++dictation;
-		clearInterval(timer);
-		recording.hidden = !on;
-		if (!on) return keepAll();
-		recording.classList.remove('paused');
-		pause.textContent = 'Pause';
-		seconds = 0;
-		const time = recording.querySelector('time')!;
-		time.textContent = '0:00';
-		timer = window.setInterval(() => {
-			if (recording.classList.contains('paused')) return;
-			seconds++;
-			time.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-		}, 1000);
+		if (!on) {
+			stopWave();
+			return keepAll();
+		}
+		if (!matchMedia('(prefers-reduced-motion: reduce)').matches) startWave();
 		const words = HEARD.split(' ');
 		const before = typed.textContent ?? '';
 		lead = before && !/\s$/.test(before) ? ' ' : '';
@@ -1132,7 +1184,6 @@ export function play(app: HTMLElement) {
 		void (async () => {
 			for (let i = 1; i <= words.length; i++) {
 				await new Promise((done) => setTimeout(done, i === 1 ? 300 : 170 + Math.random() * 90));
-				while (id === dictation && recording.classList.contains('paused')) await new Promise((done) => setTimeout(done, 150));
 				if (id !== dictation || !heard) return;
 				if (i === 1) typed.append(heard);
 				hear(words.slice(0, i), 2);
@@ -1514,7 +1565,7 @@ export function play(app: HTMLElement) {
 		if (!plus.hidden && !plus.contains(on) && !plusBtn.contains(on) && !subs.some((s) => s.contains(on))) openPlus(false);
 	});
 
-	// A row says what its agent is on under its name; a pinned agent's tile, under the pointer.
+	// A row says what its agent is on after its name; a pinned agent's tile, under the pointer.
 	const preview = (agent: string, text: string, mood: Mood) => {
 		const row = app.querySelector<HTMLElement>(`[data-agent="${agent}"]`);
 		const p = row?.querySelector<HTMLElement>('.agent-preview');
@@ -1522,27 +1573,6 @@ export function play(app: HTMLElement) {
 		if (row?.classList.contains('tile')) row.title = text ? `${displayName(agent)} · ${text}` : displayName(agent);
 		threadOf(row?.querySelector('svg[data-thread]') ?? null)?.set(mood);
 	};
-	// While it's on nothing, a row says its chat's newest message on one line instead: the
-	// agent's words as they are, the person's after "You: " (app.rs, agent_row; model.rs, said).
-	// It keeps up as each chat goes, a reply's words as they're written.
-	const newestIn = (list: HTMLElement) => {
-		const row = [...list.querySelectorAll<HTMLElement>(':scope > [data-msg]:not(.unsent)')].filter((r) => !r.hidden).at(-1);
-		const words = row ? wordsOf(row) : '';
-		return !row || !words ? '' : row.classList.contains('reply') ? words : `You: ${words}`;
-	};
-	const sayNewest = () => {
-		for (const [to, list] of Object.entries(lists)) {
-			if (to === 'flat') continue;
-			const agent = to === 'juniper' ? 'Juniper' : to === 'moss' ? 'Moss' : to;
-			const said = app.querySelector<HTMLElement>(`.side .agent[data-agent="${agent}"] .agent-said`);
-			if (said) said.textContent = newestIn(list);
-		}
-	};
-	let saying = 0;
-	new MutationObserver(() => {
-		if (!saying) saying = requestAnimationFrame(() => { saying = 0; sayNewest(); });
-	}).observe(chatPane, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden'] });
-	sayNewest();
 
 	// A row drags to a new place in the list, or into the folder over its name, as in the app
 	// (app.rs, droppable): it fades where it was, and a line in the accent shows where it lands.
@@ -1614,15 +1644,11 @@ export function play(app: HTMLElement) {
 		untarget();
 	});
 
-	// The sidebar: a rail to start with, as the app's is, and a rail anyway in a narrow window.
-	// The rail's edge opens it, as Ctrl+B does (app.rs, rail_edge), and the open sidebar's edge
-	// drags it wider or narrower, past halfway from its least width to the rail collapsing it,
-	// to open again as wide as it was (bar_edge, bar_dragger). In a narrow window it opens over
-	// the chat, and with no room for the rail, as on a phone, the header's control opens it
-	// there; a row that opens a chat, the shade over the chat or Esc closes it again.
+	// The sidebar: collapsed by its control, and a rail anyway in a narrow window. With no room
+	// for the rail, as on a phone, the header's control opens it whole over the chat, and a row
+	// that opens a chat, its own control, the shade over the chat or Esc closes it again.
+	const bar = app.querySelector<HTMLButtonElement>('[data-bar]')!;
 	const headBar = app.querySelector<HTMLButtonElement>('[data-head-bar]')!;
-	const railEdge = app.querySelector<HTMLButtonElement>('[data-rail-edge]')!;
-	const barEdge = app.querySelector<HTMLElement>('[data-bar-edge]')!;
 	const narrow = matchMedia('(max-width: 1189px)');
 	const phone = matchMedia('(max-width: 560px)');
 	let collapsed = true;
@@ -1630,18 +1656,12 @@ export function play(app: HTMLElement) {
 	const rail = () => {
 		const railed = !overChat && (collapsed || narrow.matches);
 		app.classList.toggle('railed', railed);
+		bar.setAttribute('aria-label', railed ? 'Open the sidebar' : 'Collapse the sidebar');
 	};
 	const drawer = (on: boolean) => {
 		overChat = on && narrow.matches;
 		app.classList.toggle('drawer', overChat);
 		headBar.setAttribute('aria-expanded', String(overChat));
-		rail();
-	};
-	/** Ctrl+B: the rail opens, the open sidebar collapses (rail.rs, Sidebar::toggle). */
-	const toggleBar = () => {
-		if (overChat) return drawer(false);
-		collapsed = !app.classList.contains('railed');
-		if (!collapsed && narrow.matches) return drawer(true);
 		rail();
 	};
 	headBar.addEventListener('click', () => drawer(true));
@@ -1650,45 +1670,12 @@ export function play(app: HTMLElement) {
 		row.addEventListener('click', () => drawer(false));
 	}
 	phone.addEventListener('change', () => drawer(false));
-	railEdge.addEventListener('click', toggleBar);
-	// Its least and most (rail.rs, BAR_LEAST, BAR_MOST), the chat keeping 420 (CHAT_LEAST).
-	const BAR_LEAST = 200;
-	const RAIL = parseFloat(getComputedStyle(app).getPropertyValue('--layout-rail')) || 96;
-	barEdge.addEventListener('dblclick', () => app.style.removeProperty('--side-w'));
-	barEdge.addEventListener('pointerdown', (e) => {
-		if (e.button !== 0) return;
-		e.preventDefault();
-		const from = e.clientX;
-		const start = side.getBoundingClientRect().width / scale;
-		const most = Math.max(BAR_LEAST, Math.min(420, app.getBoundingClientRect().width / scale - 420));
-		barEdge.setPointerCapture(e.pointerId);
-		app.classList.add('resizing');
-		const move = (m: PointerEvent) => {
-			const to = start + (m.clientX - from) / scale;
-			if (to < (BAR_LEAST + RAIL) / 2) {
-				done();
-				app.style.setProperty('--side-w', `${start}px`);
-				collapsed = true;
-				rail();
-				return;
-			}
-			app.style.setProperty('--side-w', `${Math.min(most, Math.max(BAR_LEAST, to))}px`);
-		};
-		const done = () => {
-			app.classList.remove('resizing');
-			barEdge.removeEventListener('pointermove', move);
-			barEdge.removeEventListener('pointerup', done);
-			barEdge.removeEventListener('pointercancel', done);
-		};
-		barEdge.addEventListener('pointermove', move);
-		barEdge.addEventListener('pointerup', done);
-		barEdge.addEventListener('pointercancel', done);
+	bar.addEventListener('click', () => {
+		if (overChat) return drawer(false);
+		collapsed = !app.classList.contains('railed');
+		if (!collapsed && narrow.matches) return drawer(true);
+		rail();
 	});
-	// What the rail's edge and search say under the pointer, with the keys this computer has.
-	if (document.documentElement.dataset.os === 'mac') {
-		railEdge.title = 'Open sidebar  ⌘B';
-		app.querySelector<HTMLElement>('[data-side-search]')!.title = 'Search  ⌘K';
-	}
 	narrow.addEventListener('change', () => drawer(false));
 	rail();
 
@@ -2672,7 +2659,6 @@ export function play(app: HTMLElement) {
 			arrangeDraft();
 		},
 		pause: () => { if (playing) still(); },
-		bar: toggleBar,
 		open: (row) => {
 			panel.hidden = true;
 			if (desk.classList.contains('focus')) focusDesk(false);

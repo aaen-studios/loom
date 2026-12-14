@@ -579,7 +579,7 @@ impl Loom {
             .soft_hover(transparent_black(), p.hover, None)
             .when(open, |d| d.bg(p.hover))
             .when(!open, |d| d.tooltip(tip("Emoji")))
-            .child(folio::Mark::Smile.draw(20.))
+            .child(folio::Mark::Smile.draw(16.))
             .on_click(cx.listener(|this, _, window, cx| {
                 if this.emoji_ui.picker.is_some() {
                     this.shut_emoji_picker(window, cx);

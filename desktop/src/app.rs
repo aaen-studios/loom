@@ -898,6 +898,8 @@ pub struct Loom {
     live_sample: bool,
     dictation_start: Instant,
     dictation_pause: Option<Instant>,
+    dictation_wave: std::collections::VecDeque<f32>,
+    dictation_wave_at: Instant,
     /// Settings › Voice › Microphone: the system's inputs as last listed, a listing on
     /// its way and when the last was asked for, the mic its meter hears while the page
     /// shows the row, how loud that is and why it didn't start, and the picked mic
@@ -1201,7 +1203,7 @@ pub struct Loom {
     /// While the left sidebar's edge is dragged: where the pointer and the width started.
     bar_drag: Option<(f32, f32)>,
     /// How far the chat's list reaches up under the title bar, as it was last drawn: the
-    /// title bar's height, or 0 while a strip sits over the list (`chat`).
+    /// title bar's height in docked mode, or 0 while a strip sits over the list (`chat`).
     chat_under: f32,
     /// The sidebar, whole or a rail (rail.rs).
     bar: crate::rail::Sidebar,
@@ -2435,6 +2437,8 @@ ACTA_KEY=secret:ACTA_KEY",
             live_sample: false,
             dictation_start: Instant::now(),
             dictation_pause: None,
+            dictation_wave: std::collections::VecDeque::with_capacity(180),
+            dictation_wave_at: Instant::now(),
             inputs: crate::voice::Inputs::default(),
             inputs_coming: None,
             inputs_asked: None,
@@ -2797,6 +2801,7 @@ ACTA_KEY=secret:ACTA_KEY",
         if let Some(cancel) = self.model.voice.sent() {
             self.mic = None;
             self.dictation_pause = None;
+            self.dictation_wave.clear();
             self.heard.clear();
             self.send(cancel);
         }
@@ -5130,10 +5135,9 @@ ACTA_KEY=secret:ACTA_KEY",
             .into_any_element()
     }
 
-    /// The server on screen at the rail's foot, as its ball of yarn (`server_row` in the
-    /// open sidebar).
     fn active_server(&self, open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
+        let docked = self.prefs.docked_sidebar;
         let name = server_name(&self.model, &self.here);
         let label = format!(
             "{} · {}",
@@ -5146,7 +5150,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .aria_label(label.clone())
             .relative()
             .occlude()
-            .size(px(RAIL_TOOL))
+            .size(px(if docked { DOCKED_RAIL_TOOL } else { 35. }))
             .flex_none()
             .flex()
             .items_center()
@@ -5159,7 +5163,12 @@ ACTA_KEY=secret:ACTA_KEY",
                 p.hover,
                 None,
             )
-            .child(self.yarn_marked(&self.model, self.spool_state(), &name, 34.))
+            .child(self.yarn_marked(
+                &self.model,
+                self.spool_state(),
+                &name,
+                if docked { 34. } else { 30. },
+            ))
             .when(self.away.iter().any(|s| !s.model.unread.is_empty()), |d| {
                 d.child(rail_dot(p))
             })
@@ -7385,8 +7394,8 @@ ACTA_KEY=secret:ACTA_KEY",
             )
     }
 
-    /// Over the rail's right edge, under the title bar: a click opens the sidebar, as Ctrl+B
-    /// does, and the edge's line darkens under the pointer.
+    /// Over the docked rail's right edge, under the title bar: a click opens the sidebar,
+    /// as Ctrl+B does, and the edge's line darkens under the pointer.
     fn rail_edge(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
         div()
@@ -8999,8 +9008,13 @@ ACTA_KEY=secret:ACTA_KEY",
     /// Persistent Back arrow + Place/Brain pill in the title bar during onboarding.
     fn onboarding_bar(&self, signed_out: bool, first: bool, cx: &mut Context<Self>) -> Div {
         let p = self.p;
-        let pad_l = if self.lights { LIGHTS_PAD } else { space::M };
-        let bar = div().flex().items_center().gap(px(space::S)).pl(px(pad_l));
+        let pad_l = if self.lights { LIGHTS_END } else { space::M };
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(px(space::S))
+            .pl(px(pad_l))
+            .when(self.lights, |d| d.h_full().pb(px(CORNER_INSET)));
         let stop_drag = |d: Stateful<Div>| {
             d.occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -9470,6 +9484,14 @@ ACTA_KEY=secret:ACTA_KEY",
             && self.screen == Screen::Chat
             && self.model.open_room.is_none();
         let id = a.id.clone();
+        let docked = self.prefs.docked_sidebar;
+        let mark = crate::loops::agent(
+            a,
+            self.model.mood(&a.id),
+            thread::color(&a.color, p.dark),
+            (26., 22.),
+            self.model.finished_at(&a.id),
+        );
         div()
             .id(SharedString::from(format!("waiting-{}", a.id)))
             .role(Role::Button)
@@ -9477,8 +9499,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .flex()
             .items_center()
             .gap(px(space::M))
-            // Its thread's middle where the rail's is, as an agent's row has it.
-            .pl(px(SIDE_MARK_LEFT))
+            .pl(px(if docked { SIDE_MARK_LEFT } else { space::M }))
             .pr(px(space::M))
             .py(px(space::S))
             .rounded(px(radius::ROW))
@@ -9495,13 +9516,11 @@ ACTA_KEY=secret:ACTA_KEY",
                 })
             })
             .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
-            .child(side_mark(crate::loops::agent(
-                a,
-                self.model.mood(&a.id),
-                thread::color(&a.color, p.dark),
-                (26., 22.),
-                self.model.finished_at(&a.id),
-            )))
+            .child(if docked {
+                side_mark(mark).into_any_element()
+            } else {
+                mark.into_any_element()
+            })
             .child(
                 div()
                     .flex_1()
@@ -9545,17 +9564,19 @@ ACTA_KEY=secret:ACTA_KEY",
             .child(Icon::new(Ico::Lock).xsmall())
     }
 
-    /// An agent's row in the sidebar: its thread, its name, and under it what it's on, or
-    /// else what was said last in its chat. A click opens its chat, a right-click its menu.
+    /// An agent's row in the sidebar: its thread, its name, and what it's on after it.
+    /// A click opens its chat, a right-click its menu.
     fn agent_row(&self, a: &model::Agent, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
         let selected = self.model.selected.as_deref() == Some(a.id.as_str())
             && self.screen == Screen::Chat
             && self.model.open_room.is_none();
         let mood = self.model.mood(&a.id);
-        // Under its name: what it's on or asks, or else what was said last in its chat.
+        let docked = self.prefs.docked_sidebar;
         let preview = self.model.preview(a);
-        let said = preview.is_empty().then(|| self.model.said(a)).flatten();
+        let said = (docked && preview.is_empty())
+            .then(|| self.model.said(a))
+            .flatten();
         // A reply that came while its chat wasn't open: the row is bold until it is.
         let unread = self.model.unread.contains(&a.id);
         // While one of other agents' threads with it has a reply not seen, a dot in the
@@ -9572,17 +9593,16 @@ ACTA_KEY=secret:ACTA_KEY",
             .find(|k| k.unread)
             .map(|k| self.ask_tint(k));
         let id = a.id.clone();
-        div()
+        let row = div()
             .id(SharedString::from(format!("agent-{}", a.id)))
             .role(Role::Button)
             .aria_label(a.name.clone())
             .flex()
             .items_center()
             .gap(px(space::M))
-            // Its thread's middle where the rail's is (`SIDE_MARK_LEFT`).
-            .pl(px(SIDE_MARK_LEFT))
+            .pl(px(if docked { SIDE_MARK_LEFT } else { space::M }))
             .pr(px(space::M))
-            .h(px(SIDE_ROW))
+            .h(px(if docked { SIDE_ROW } else { 44. }))
             .rounded(px(14.))
             .cursor_pointer()
             .when(selected && ask_open.is_none(), |d| {
@@ -9598,92 +9618,155 @@ ACTA_KEY=secret:ACTA_KEY",
                     this.agent_menu_at(id.clone(), e.position, window, cx);
                 })
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
-            .child(
-                div()
-                    .size(px(RAIL_MARK))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(crate::loops::agent(
-                        a,
-                        mood,
-                        thread::color(&a.color, p.dark),
-                        (RAIL_MARK, RAIL_MARK),
-                        self.model.finished_at(&a.id),
-                    )),
-            )
-            // Its name, then on a line of its own what it's on, or what was said last.
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(space::S))
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(size::BODY))
-                                    .font_weight(if unread {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::MEDIUM
-                                    })
-                                    .text_color(p.ink)
-                                    .truncate()
-                                    .child(a.name.clone()),
-                            )
-                            // A secluded agent's lock, and a muted one's quiet mark.
-                            .when(a.private, |d| d.child(self.lock_mark()))
-                            .when(a.muted, |d| {
-                                d.child(
+            .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)));
+        if docked {
+            return row
+                .child(
+                    div()
+                        .size(px(DOCKED_RAIL_MARK))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(crate::loops::agent(
+                            a,
+                            mood,
+                            thread::color(&a.color, p.dark),
+                            (DOCKED_RAIL_MARK, DOCKED_RAIL_MARK),
+                            self.model.finished_at(&a.id),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(space::S))
+                                .min_w_0()
+                                .child(
                                     div()
-                                        .flex_none()
-                                        .text_color(p.ink_3)
-                                        .child(Icon::new(Ico::BellOff).xsmall()),
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(size::BODY))
+                                        .font_weight(if unread {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::MEDIUM
+                                        })
+                                        .text_color(p.ink)
+                                        .truncate()
+                                        .child(a.name.clone()),
                                 )
-                            })
-                            .when_some(dot, |d, tint| {
-                                d.child(div().size(px(6.0)).flex_none().rounded_full().bg(tint))
-                            }),
-                    )
-                    .when(!preview.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .min_w_0()
-                                .text_size(px(size::SMALL))
-                                .when(unread, |d| d.font_weight(FontWeight::MEDIUM))
-                                .text_color(if mood == Mood::Failed {
-                                    p.bad
-                                } else if unread {
-                                    p.ink
-                                } else {
-                                    p.ink_3
+                                .when(a.private, |d| d.child(self.lock_mark()))
+                                .when(a.muted, |d| {
+                                    d.child(
+                                        div()
+                                            .flex_none()
+                                            .text_color(p.ink_3)
+                                            .child(Icon::new(Ico::BellOff).xsmall()),
+                                    )
                                 })
-                                .truncate()
-                                .child(preview),
+                                .when_some(dot, |d, tint| {
+                                    d.child(div().size(px(6.0)).flex_none().rounded_full().bg(tint))
+                                }),
                         )
-                    })
-                    .when_some(said, |d, said| {
-                        d.child(
-                            div()
-                                .min_w_0()
-                                .text_size(px(size::SMALL))
-                                .text_color(if unread { p.ink_2 } else { p.ink_3 })
-                                .truncate()
-                                .child(said),
-                        )
-                    }),
-            )
+                        .when(!preview.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .min_w_0()
+                                    .text_size(px(size::SMALL))
+                                    .when(unread, |d| d.font_weight(FontWeight::MEDIUM))
+                                    .text_color(if mood == Mood::Failed {
+                                        p.bad
+                                    } else if unread {
+                                        p.ink
+                                    } else {
+                                        p.ink_3
+                                    })
+                                    .truncate()
+                                    .child(preview),
+                            )
+                        })
+                        .when_some(said, |d, said| {
+                            d.child(
+                                div()
+                                    .min_w_0()
+                                    .text_size(px(size::SMALL))
+                                    .text_color(if unread { p.ink_2 } else { p.ink_3 })
+                                    .truncate()
+                                    .child(said),
+                            )
+                        }),
+                );
+        }
+        row.child(crate::loops::agent(
+            a,
+            mood,
+            thread::color(&a.color, p.dark),
+            (26., 22.),
+            self.model.finished_at(&a.id),
+        ))
+        // One line whatever the agent is doing: what it's on sits quietly after
+        // its name, so starting or stopping work never moves a row.
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .gap(px(space::S))
+                .min_w_0()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(size::BODY))
+                        .font_weight(if unread {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(p.ink)
+                        .truncate()
+                        .child(a.name.clone()),
+                )
+                // A secluded agent's lock, and a muted one's quiet mark.
+                .when(a.private, |d| d.child(self.lock_mark()))
+                .when(a.muted, |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .text_color(p.ink_3)
+                            .child(Icon::new(Ico::BellOff).xsmall()),
+                    )
+                })
+                .when(!preview.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .max_w(relative(0.55))
+                            .text_size(px(size::CAPTION))
+                            .when(unread, |d| d.font_weight(FontWeight::MEDIUM))
+                            .text_color(if mood == Mood::Failed {
+                                p.bad
+                            } else if unread {
+                                p.ink
+                            } else {
+                                p.ink_3
+                            })
+                            .truncate()
+                            .child(preview),
+                    )
+                })
+                .when_some(dot, |d, tint| {
+                    d.child(div().size(px(6.0)).flex_none().rounded_full().bg(tint))
+                }),
+        )
     }
 
     /// A group's head in the sidebar: its name, small and quiet, with a chevron when it
@@ -9872,6 +9955,29 @@ ACTA_KEY=secret:ACTA_KEY",
         }
     }
 
+    /// The plus at the top of the open sidebar.
+    fn new_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let p = self.p;
+        div()
+            .id("side-new")
+            .role(Role::Button)
+            .aria_label("New")
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(32.))
+            .tooltip(tip("New"))
+            .rounded(px(radius::ROW))
+            .text_size(px(size::BODY))
+            .text_color(p.ink_3)
+            .cursor_pointer()
+            .soft_hover(transparent_black(), p.hover, Some((p.ink_3, p.ink)))
+            .child(Icon::new(Ico::Plus).size(px(19.)))
+            .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                this.open_ctx(e.position(), Ctx::Agents, cx)
+            }))
+    }
+
     /// The thin line between who's waiting, or the tiles, and the list.
     fn side_line(&self) -> Div {
         div()
@@ -9982,11 +10088,138 @@ ACTA_KEY=secret:ACTA_KEY",
             .child(list)
     }
 
-    /// The sidebar open, on its own ground, as the rail is: after a Mac's traffic lights
-    /// the update icon, and at the top's end search; the agents from under the title bar,
-    /// which they scroll under; at its foot, under a line, settings with + at the end, and
-    /// the server. Dragging its edge towards the rail collapses it (`bar_dragger`).
+    /// Server controls stay in the title bar. Only the roster expands.
     fn whole_sidebar(&mut self, width: f32, cx: &mut Context<Self>) -> Div {
+        if self.prefs.docked_sidebar {
+            return self.docked_whole_sidebar(width, cx);
+        }
+        let p = self.p;
+        let searching = !self.model.query.trim().is_empty();
+        let list = if searching {
+            div()
+        } else {
+            self.agent_list(width, cx)
+        };
+        let search_shown = self.prefs.search || self.search_peek || searching;
+        div()
+            .w_full()
+            .h_full()
+            .relative()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("side-top")
+                    .window_control_area(WindowControlArea::Drag)
+                    .h(px(layout::TITLEBAR - CORNER_INSET - 8.))
+                    .flex_none(),
+            )
+            .child(
+                div()
+                    .mx(px(10.))
+                    .mb(px(10.))
+                    .min_h_0()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .bg(p.bg)
+                    .border_1()
+                    .border_color(p.line)
+                    .rounded(px(23.))
+                    .shadow(menu_shadow(p))
+                    .pb(px(10.))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .h(px(56.))
+                            .flex_none()
+                            .px(px(14.))
+                            .child(self.bar_button(false, cx))
+                            .when(!search_shown, |d| {
+                                d.child(
+                                    div().flex_1().flex().justify_end().child(
+                                        div()
+                                            .id("side-search")
+                                            .role(Role::Button)
+                                            .aria_label("Search")
+                                            .tooltip(tip("Search"))
+                                            .size(px(32.))
+                                            .cursor_pointer()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(radius::ROW))
+                                            .text_color(p.ink_2)
+                                            .soft_hover(transparent_black(), p.hover, None)
+                                            .child(Icon::new(IconName::Search).size(px(17.)))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.search_all(window, cx)
+                                            })),
+                                    ),
+                                )
+                            })
+                            .child(self.new_row(cx)),
+                    )
+                    .when(search_shown, |d| {
+                        d.child(
+                            div()
+                                .px(px(space::M))
+                                .pb(px(space::S))
+                                .text_size(px(size::SMALL))
+                                .child(
+                                    Input::new(&self.search_in)
+                                        .prefix(
+                                            Icon::new(IconName::Search).small().text_color(p.ink_3),
+                                        )
+                                        .cleanable(true),
+                                ),
+                        )
+                    })
+                    .when(searching && !self.model.hits.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .px(px(space::L + space::XS))
+                                .pt(px(space::S))
+                                .pb(px(space::XS))
+                                .text_size(px(size::CAPTION))
+                                .text_color(p.ink_3)
+                                .child("Found"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("side-list")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            // The middle button scrolls it, as it does the chat.
+                            .on_mouse_down(
+                                MouseButton::Middle,
+                                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                                    this.auto_press(e.position, false, window, cx);
+                                }),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                                    this.open_ctx(e.position, Ctx::Agents, cx)
+                                }),
+                            )
+                            .child(if searching { self.hits(cx) } else { list }),
+                    )
+                    .when_some(self.counts_card(cx), |d, card| d.child(card)),
+            )
+            .when_some(self.update_pop(false, cx), |d, pop| d.child(pop))
+    }
+
+    /// Docked sidebar mode (Settings -> Appearance -> Sidebar: Docked): full-height sidebar on
+    /// its own ground with controls at its foot, search opening the quick switcher, and agents
+    /// scrolling under the title bar.
+    fn docked_whole_sidebar(&mut self, width: f32, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let searching = !self.model.query.trim().is_empty();
         let list = if searching {
@@ -9997,8 +10230,6 @@ ACTA_KEY=secret:ACTA_KEY",
         let server_open = self.popup.is_some_and(is_server);
         let settings_open = self.popup.is_some() && !server_open;
         let search_shown = self.prefs.search || self.search_peek || searching;
-        // The search box, when it shows, sits under the title bar and the list under it;
-        // else the list starts under the title bar and scrolls up under it.
         let under = if search_shown {
             0.0
         } else {
@@ -10045,7 +10276,6 @@ ACTA_KEY=secret:ACTA_KEY",
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    // The middle button scrolls it, as it does the chat.
                     .on_mouse_down(
                         MouseButton::Middle,
                         cx.listener(|this, e: &MouseDownEvent, window, cx| {
@@ -10067,15 +10297,13 @@ ACTA_KEY=secret:ACTA_KEY",
                     ),
             )
             .when_some(self.counts_card(cx), |d, card| d.child(card))
-            // The foot, under a line: settings where the rail has them with + at the
-            // end, under search, and under them the server, by its name and how it is.
             .child(
                 div()
                     .flex_none()
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .pl(px(RAIL_CENTRE - RAIL_ROW / 2.))
+                    .pl(px(DOCKED_RAIL_CENTRE - DOCKED_RAIL_ROW / 2.))
                     .pr(px(space::M))
                     .pt(px(space::XS))
                     .pb(px(space::M))
@@ -10085,17 +10313,14 @@ ACTA_KEY=secret:ACTA_KEY",
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(rail_slot(self.gear(settings_open, true, cx)))
+                            .child(rail_slot(self.gear(settings_open, cx)))
                             .child(
-                                // Its middle under search's.
                                 self.add_button("side-new", cx)
-                                    .mr(px((RAIL_TOOL - RAIL_ROW) / 2.)),
+                                    .mr(px((DOCKED_RAIL_TOOL - DOCKED_RAIL_ROW) / 2.)),
                             ),
                     )
                     .child(self.server_row(server_open, cx)),
             )
-            // The title bar's part over the sidebar: it drags the window, and the agents
-            // pass under it.
             .child(
                 div()
                     .id("side-top")
@@ -10114,7 +10339,6 @@ ACTA_KEY=secret:ACTA_KEY",
                             .flex()
                             .items_center()
                             .gap(px(space::XS))
-                            // On a Mac, after the traffic lights.
                             .pl(px(if self.lights {
                                 LIGHTS_END - space::S
                             } else {
@@ -10130,7 +10354,7 @@ ACTA_KEY=secret:ACTA_KEY",
                                         .role(Role::Button)
                                         .aria_label("Search")
                                         .tooltip(tip(SIDE_SEARCH))
-                                        .size(px(RAIL_TOOL))
+                                        .size(px(DOCKED_RAIL_TOOL))
                                         .flex_none()
                                         .flex()
                                         .items_center()
@@ -10140,7 +10364,6 @@ ACTA_KEY=secret:ACTA_KEY",
                                         .cursor_pointer()
                                         .soft_hover(transparent_black(), p.hover, None)
                                         .child(Icon::new(IconName::Search).size(px(19.)))
-                                        // The quick switcher, as Ctrl+K opens it.
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             if this.keys_work() {
                                                 this.toggle_switcher(window, cx);
@@ -10153,8 +10376,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .when_some(self.update_pop(false, cx), |d, pop| d.child(pop))
     }
 
-    /// The + at the foot of the rail and of the open sidebar: what to make, a new agent, a
-    /// group chat or a folder.
+    /// The + at the foot of the docked rail and open sidebar: new agent, group chat, or folder.
     fn add_button(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
         div()
@@ -10162,7 +10384,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .role(Role::Button)
             .aria_label("New")
             .cursor_pointer()
-            .size(px(RAIL_ROW))
+            .size(px(DOCKED_RAIL_ROW))
             .flex_none()
             .flex()
             .items_center()
@@ -10179,9 +10401,7 @@ ACTA_KEY=secret:ACTA_KEY",
             )
     }
 
-    /// The server on screen at the open sidebar's foot: its ball of yarn where the rail
-    /// has it, its name and how it is. It opens the server popup, and a right-click its
-    /// menu.
+    /// The server row at the docked open sidebar's foot: yarn ball, name, and connection state.
     fn server_row(&self, open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
         let name = server_name(&self.model, &self.here);
@@ -10196,7 +10416,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .flex()
             .items_center()
             .gap(px(space::S))
-            .p(px((RAIL_ROW - RAIL_TOOL) / 2.))
+            .p(px((DOCKED_RAIL_ROW - DOCKED_RAIL_TOOL) / 2.))
             .pr(px(space::M))
             .rounded_full()
             .cursor_pointer()
@@ -10209,7 +10429,7 @@ ACTA_KEY=secret:ACTA_KEY",
             )
             .child(
                 div()
-                    .size(px(RAIL_TOOL))
+                    .size(px(DOCKED_RAIL_TOOL))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -10335,6 +10555,7 @@ ACTA_KEY=secret:ACTA_KEY",
         let behind = self.behind();
         SidebarKey {
             railed,
+            docked: self.prefs.docked_sidebar,
             width: width.round() as i32,
             lights: self.lights,
             p: self.p,
@@ -10403,15 +10624,60 @@ ACTA_KEY=secret:ACTA_KEY",
         }
     }
 
-    /// The settings gear, which opens the popup on the page last open; a little bigger on
-    /// the rail (`rail`).
-    fn gear(&self, settings_open: bool, rail: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The control that collapses the sidebar to the rail (`rail` false), or opens it
+    /// from the rail: at the top of the rail, or beside a Mac's traffic lights in the
+    /// title bar. It's always there, and says what it does out to its right, in the
+    /// title bar, rather than under the pointer, over the chat.
+    fn bar_button(&self, rail: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.p;
+        let id = if rail { "bar-open" } else { "bar-collapse" };
+        let icon = Icon::new(Ico::PanelLeft).size(px(19.));
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(if rail {
+                "Open sidebar"
+            } else {
+                "Collapse sidebar"
+            })
+            .occlude()
+            .size(px(control::ICON_SMALL))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius::ROW))
+            .cursor_pointer()
+            .soft_hover(transparent_black(), p.hover, Some((p.ink_3, p.ink)))
+            .relative()
+            .child(icon)
+            .children(tip_beside(
+                p,
+                &motion::hover_key(id),
+                if rail { BAR_OPEN } else { BAR_COLLAPSE }.into(),
+                control::ICON_SMALL,
+                control::ICON_SMALL,
+            ))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_bar(window, cx)))
+    }
+
+    /// The settings gear, which opens the popup on the page last open.
+    fn gear(&self, settings_open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let p = self.p;
+        let docked = self.prefs.docked_sidebar;
         div()
             .id("settings")
             .role(Role::Button)
             .aria_label("Settings")
-            .size(px(if rail { RAIL_TOOL } else { control::ICON_LARGE }))
+            // It sits on the title bar's drag area. On Windows the system takes a press
+            // anywhere the drag area is under the pointer to move the window, and the
+            // click never comes, unless the button occludes what's under it.
+            .occlude()
+            .size(px(if docked {
+                DOCKED_RAIL_TOOL
+            } else {
+                control::ICON_LARGE
+            }))
             .flex_none()
             .flex()
             .items_center()
@@ -10429,7 +10695,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 p.hover,
                 Some((if settings_open { p.ink } else { p.ink_3 }, p.ink)),
             )
-            .child(folio::Mark::Settings.draw(if rail { 20. } else { 18. }))
+            .child(folio::Mark::Settings.draw(if docked { 20. } else { 18. }))
             .on_click(cx.listener(|this, _, _, cx| this.open(this.settings_last, cx)))
     }
 
@@ -10444,13 +10710,16 @@ ACTA_KEY=secret:ACTA_KEY",
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let p = self.p;
+        let docked = self.prefs.docked_sidebar;
+        let row_sz = if docked { DOCKED_RAIL_ROW } else { RAIL_ROW };
+        let mark_sz = if docked { DOCKED_RAIL_MARK } else { 31. };
         let el = SharedString::from(format!("rail-{}", it.id()));
         let hover = motion::hover_key(el.clone());
         let base = div()
             .id(el)
             .role(Role::Button)
             .relative()
-            .size(px(RAIL_ROW))
+            .size(px(row_sz))
             .flex_none()
             .flex()
             .items_center()
@@ -10468,13 +10737,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 let (menu, open) = (a.id.clone(), a.id.clone());
                 let mut tile = base
                     .aria_label(a.name.clone())
-                    .children(tip_beside(
-                        p,
-                        &hover,
-                        a.name.clone().into(),
-                        RAIL_ROW,
-                        RAIL_ROW,
-                    ))
+                    .children(tip_beside(p, &hover, a.name.clone().into(), row_sz, row_sz))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {
@@ -10487,7 +10750,7 @@ ACTA_KEY=secret:ACTA_KEY",
                         &a,
                         self.model.mood(&a.id),
                         thread::color(&a.color, p.dark),
-                        (RAIL_MARK, RAIL_MARK),
+                        (mark_sz, mark_sz),
                         self.model.finished_at(&a.id),
                     ))
                     .when(waiting, |d| d.child(rail_dot(p).bg(p.warn)))
@@ -10517,13 +10780,7 @@ ACTA_KEY=secret:ACTA_KEY",
                 let (menu, open) = (r.id.clone(), r.id.clone());
                 let tile = base
                     .aria_label(r.name.clone())
-                    .children(tip_beside(
-                        p,
-                        &hover,
-                        r.name.clone().into(),
-                        RAIL_ROW,
-                        RAIL_ROW,
-                    ))
+                    .children(tip_beside(p, &hover, r.name.clone().into(), row_sz, row_sz))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -10532,7 +10789,11 @@ ACTA_KEY=secret:ACTA_KEY",
                         }),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.open_room(open.clone(), cx)))
-                    .child(self.room_mark(&r, 30.0, 16.0))
+                    .child(if docked {
+                        self.room_mark(&r, 30.0, 16.0)
+                    } else {
+                        self.room_mark(&r, 26.0, 14.0)
+                    })
                     .when(self.model.room_unread(&r.id), |d| d.child(rail_dot(p)))
                     .on_drag(
                         SideDrag::room(&r, self.room_colors(&r), p).rail(),
@@ -10564,11 +10825,10 @@ ACTA_KEY=secret:ACTA_KEY",
         })
     }
 
-    /// The sidebar collapsed: from its top, as the sidebar has them, without the hidden
-    /// ones, the pinned agents, who's waiting, the agents and group chats, and each
-    /// folder's, a short line between each part (`rail_item`); at its foot, from the
-    /// bottom up, the server, settings, a short line and +. Its edge opens the sidebar
-    /// (`rail_edge`).
+    /// The sidebar collapsed: the control that opens it (beside a Mac's traffic lights,
+    /// in the title bar), then as the sidebar has them, without the hidden ones, the
+    /// pinned agents, who's waiting, the agents and group chats, and each folder's, a
+    /// short line between each part (`rail_item`).
     fn rail(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let mut list = div()
@@ -10610,75 +10870,142 @@ ACTA_KEY=secret:ACTA_KEY",
             }
         }
 
-        let server_open = self.popup.is_some_and(is_server);
-        let settings_open = self.popup.is_some() && !server_open;
-        let lights = self.lights;
-        // The rail's ground, its own from the window's top, as the open sidebar's is.
-        let ground = p.side;
-        // The agents start under the title bar, and scroll up under it, which fades them out.
-        let under = layout::TITLEBAR + if lights { space::S } else { 0.0 };
+        if self.prefs.docked_sidebar {
+            let server_open = self.popup.is_some_and(is_server);
+            let settings_open = self.popup.is_some() && !server_open;
+            let ground = p.side;
+            let under = layout::TITLEBAR + if self.lights { space::S } else { 0.0 };
+            let body = div()
+                .id("rail")
+                .w(px(layout::RAIL))
+                .h_full()
+                .relative()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(
+                    div()
+                        .id("rail-list")
+                        .flex_1()
+                        .min_h_0()
+                        .w(px(DOCKED_RAIL_COLUMN))
+                        .overflow_y_scroll()
+                        .child(list.pt(px(under + space::XS))),
+                )
+                .child(
+                    div()
+                        .w(px(DOCKED_RAIL_COLUMN))
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(4.))
+                        .pt(px(space::XS))
+                        .pb(px(space::M))
+                        .child(self.add_button("rail-add", cx))
+                        .child(
+                            div()
+                                .w(px(space::L))
+                                .h(px(1.0))
+                                .my(px(space::XS))
+                                .flex_none()
+                                .bg(p.line_strong),
+                        )
+                        .child(self.gear(settings_open, cx))
+                        .child(self.active_server(server_open, cx)),
+                )
+                .child(
+                    div()
+                        .id("rail-top")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(layout::TITLEBAR))
+                        .occlude()
+                        .window_control_area(WindowControlArea::Drag)
+                        .child(under_fade(ground)),
+                );
+            return div()
+                .size_full()
+                .bg(ground)
+                .border_r_1()
+                .border_color(p.line)
+                .child(body);
+        }
+
         let body = div()
             .id("rail")
             .w(px(layout::RAIL))
             .h_full()
-            .relative()
             .flex()
             .flex_col()
             .items_center()
             .child(
                 div()
-                    .id("rail-list")
+                    .h(px(layout::TITLEBAR))
+                    .pb(px(CORNER_INSET))
+                    .flex_none(),
+            )
+            .child(
+                div()
                     .flex_1()
                     .min_h_0()
-                    .w(px(RAIL_COLUMN))
-                    .overflow_y_scroll()
-                    .child(list.pt(px(under + space::XS))),
-            )
-            // The foot, from the bottom up: the server, settings, a short line, +.
-            .child(
-                div()
-                    .w(px(RAIL_COLUMN))
-                    .flex_none()
+                    .w_full()
                     .flex()
                     .flex_col()
+                    .justify_center()
                     .items_center()
-                    .gap(px(4.))
-                    .pt(px(space::XS))
-                    .pb(px(space::M))
-                    .child(self.add_button("rail-add", cx))
                     .child(
                         div()
-                            .w(px(space::L))
-                            .h(px(1.0))
-                            .my(px(space::XS))
-                            .flex_none()
-                            .bg(p.line_strong),
-                    )
-                    .child(self.gear(settings_open, true, cx))
-                    .child(self.active_server(server_open, cx)),
+                            .w(px(58.))
+                            .max_h_full()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .py(px(8.))
+                            .border_1()
+                            .border_color(p.line)
+                            .shadow_sm()
+                            .rounded(px(22.))
+                            .bg(p.bg)
+                            .child(self.bar_button(true, cx))
+                            .child(div().w(px(22.)).h(px(1.)).my(px(7.)).bg(p.line))
+                            .child(
+                                div()
+                                    .id("rail-list")
+                                    .w_full()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .child(list),
+                            )
+                            .child(div().w(px(22.)).h(px(1.)).my(px(5.)).bg(p.line))
+                            .child(
+                                div()
+                                    .id("rail-add")
+                                    .role(Role::Button)
+                                    .aria_label("New")
+                                    .cursor_pointer()
+                                    .size(px(RAIL_ROW))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .text_color(p.ink_2)
+                                    .soft_hover(transparent_black(), p.hover, None)
+                                    .child(Icon::new(Ico::Plus).size(px(19.)))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                                            this.open_ctx(e.position, Ctx::Agents, cx)
+                                        }),
+                                    ),
+                            ),
+                    ),
             )
-            // The title bar's part over the rail: it drags the window, and the agents
-            // pass under it.
-            .child(
-                div()
-                    .id("rail-top")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(layout::TITLEBAR))
-                    .occlude()
-                    .window_control_area(WindowControlArea::Drag)
-                    .child(under_fade(ground)),
-            );
-        // It runs from the window's top, its edge a line, with a Mac's traffic lights over
-        // it, as a Mac's sidebar does.
-        div()
-            .size_full()
-            .bg(ground)
-            .border_r_1()
-            .border_color(p.line)
-            .child(body)
+            .pb(px(layout::TITLEBAR));
+        div().h_full().child(body)
     }
 
     // --- The update icon (core/updates.calx decides; this draws it) ---
@@ -10993,11 +11320,20 @@ ACTA_KEY=secret:ACTA_KEY",
             .pr(px(space::XS))
             .relative()
             .when_some(update, |d, update| {
+                let x = if railed && self.lights {
+                    (LIGHTS_END - layout::RAIL).max(0.0)
+                        + control::SERVER
+                        + 3.0
+                        + control::ICON_SMALL
+                        + space::XS
+                } else {
+                    0.0
+                };
                 d.child(
                     div()
                         .absolute()
                         .top(px(CORNER_CENTER - 15.))
-                        .left_0()
+                        .left(px(x))
                         .child(update),
                 )
             });
@@ -11109,6 +11445,9 @@ ACTA_KEY=secret:ACTA_KEY",
             let device = held.device.clone();
             div()
                 .id("pc-using")
+                // On the title bar's drag area: occluded, as the gear is, so Stop takes
+                // its click on Windows.
+                .occlude()
                 .flex_none()
                 .h(px(control::CHIP))
                 .pl(px(space::S))
@@ -11531,8 +11870,15 @@ ACTA_KEY=secret:ACTA_KEY",
         } else {
             WINDOW_BUTTONS
         };
-        // Where it starts, beside the rail as beside the whole sidebar (`render`).
-        let start = if cfg!(target_os = "macos") && window.is_fullscreen() {
+        // Where it starts: on a Mac with the sidebar collapsed, past the lights,
+        // the server and settings sit beside them, then the header.
+        let start = if railed && self.lights {
+            (LIGHTS_END - layout::RAIL).max(0.0)
+                + control::SERVER
+                + 3.0
+                + control::ICON_SMALL
+                + space::XS
+        } else if cfg!(target_os = "macos") && window.is_fullscreen() {
             // GPUI Kit's bar pads its start in full screen.
             0.75 * window.rem_size().as_f32() + space::L
         } else {
@@ -15128,9 +15474,7 @@ ACTA_KEY=secret:ACTA_KEY",
                     },
             ),
         };
-        // With nothing over the list, it reaches up under the title bar, which fades it
-        // out as it scrolls up past the header (`title_over`).
-        let under = if strip.is_none() && self.live_header.is_none() {
+        let under = if self.prefs.docked_sidebar && strip.is_none() && self.live_header.is_none() {
             layout::TITLEBAR
         } else {
             0.0
@@ -15343,13 +15687,17 @@ ACTA_KEY=secret:ACTA_KEY",
                                             .cursor_pointer()
                                             .soft_hover(transparent_black(), p.hover, None)
                                             .when(plus_open, |d| d.bg(p.hover))
-                                            .when(!plus_open, |d| {
+                                            .when(!plus_open && !self.recording(), |d| {
                                                 d.tooltip(tip("Attach, skills and routines"))
                                             })
-                                            .child(Icon::new(Ico::Paperclip).size(px(20.)))
+                                            .when(self.recording(), |d| d.opacity(0.35))
+                                            .child(Icon::new(Ico::Paperclip).size(px(16.)))
                                             // A click on it shuts the menu, which the click
                                             // outside it did a moment before.
                                             .on_click(cx.listener(|this, _, window, cx| {
+                                                if this.recording() {
+                                                    return;
+                                                }
                                                 let just_shut =
                                                     this.plus_closed_at.is_some_and(|t| {
                                                         t.elapsed() < Duration::from_millis(300)
@@ -15362,184 +15710,219 @@ ACTA_KEY=secret:ACTA_KEY",
                                             })),
                                     ),
                                 )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        // For the suggested next message over the textarea.
-                                        .relative()
-                                        // The textarea pads its words itself: back over the
-                                        // gap, the clip sits as far from them as from the edge.
-                                        .when(!compact, |d| d.ml(px(-space::S)))
-                                        .text_size(px(size::COMPOSER))
-                                        // Before the textarea's own Paste, which would
-                                        // paste a copied file as its path.
-                                        // Copying gives the person's own emoji as :name:, with
-                                        // their tokens kept for a paste back in here (LOO-347).
-                                        .capture_action(cx.listener(|this, _: &CopyText, _, cx| {
-                                            if this.copy_composer(cx) {
-                                                cx.stop_propagation();
-                                            }
-                                        }))
-                                        .capture_action(cx.listener(
-                                            |this, _: &CutText, window, cx| {
-                                                if this.copy_composer(cx) {
-                                                    cx.stop_propagation();
-                                                    this.composer.update(cx, |c, cx| {
-                                                        c.replace("", window, cx)
-                                                    });
-                                                }
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &Paste, window, cx| {
-                                                if this.paste_files(cx) {
-                                                    cx.stop_propagation();
-                                                    return;
-                                                }
-                                                let item = cx.read_from_clipboard();
-                                                let text = item
-                                                    .as_ref()
-                                                    .and_then(|item| item.text())
-                                                    .unwrap_or_default();
-                                                // What was copied from here, with its emoji.
-                                                let kept =
-                                                    item.as_ref().and_then(|item| item.metadata());
-                                                if let Some(words) = crate::emoji::pasted(
-                                                    &text,
-                                                    kept.map(String::as_str),
-                                                ) {
-                                                    cx.stop_propagation();
-                                                    this.composer.update(cx, |c, cx| {
-                                                        c.replace(words, window, cx)
-                                                    });
-                                                    return;
-                                                }
-                                                // A card's link, with Acta connected, as its pill.
-                                                if let Some(url) = model::pasted_card(&text)
-                                                    .filter(|_| !this.model.acta_boards.is_empty())
-                                                {
-                                                    cx.stop_propagation();
-                                                    let url = url.to_string();
-                                                    this.composer.update(cx, |c, cx| {
-                                                        paste_card(c, &url, window, cx)
-                                                    });
-                                                    if let Some(f) = this.model.preview_card(&url) {
-                                                        this.send(f);
+                                .when(self.recording(), |d| {
+                                    d.child(self.dictation_wave_view(cx))
+                                        .child(self.dictation_discard_button(cx))
+                                        .child(self.dictation_done_button(cx))
+                                })
+                                .when(!self.recording(), |d| {
+                                    d.child(
+                                        div()
+                                            .flex_1()
+                                            // For the suggested next message over the textarea.
+                                            .relative()
+                                            // The textarea pads its words itself: back over the
+                                            // gap, the clip sits as far from them as from the edge.
+                                            .when(!compact, |d| d.ml(px(-space::S)))
+                                            .text_size(px(size::COMPOSER))
+                                            // Before the textarea's own Paste, which would
+                                            // paste a copied file as its path.
+                                            // Copying gives the person's own emoji as :name:, with
+                                            // their tokens kept for a paste back in here (LOO-347).
+                                            .capture_action(cx.listener(
+                                                |this, _: &CopyText, _, cx| {
+                                                    if this.copy_composer(cx) {
+                                                        cx.stop_propagation();
                                                     }
-                                                    cx.notify();
-                                                } else if let Some(url) = model::pasted_link(&text)
-                                                {
-                                                    cx.stop_propagation();
-                                                    let url = url.to_string();
-                                                    this.composer.update(cx, |c, cx| {
-                                                        paste_link(c, &url, window, cx)
-                                                    });
-                                                    if let Some(f) = this.model.preview_link(&url) {
-                                                        this.send(f);
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &CutText, window, cx| {
+                                                    if this.copy_composer(cx) {
+                                                        cx.stop_propagation();
+                                                        this.composer.update(cx, |c, cx| {
+                                                            c.replace("", window, cx)
+                                                        });
                                                     }
-                                                    cx.notify();
-                                                }
-                                            },
-                                        ))
-                                        // Ctrl+Shift+V (⌘⇧V): what's copied as plain text, a
-                                        // link too.
-                                        .on_action(cx.listener(
-                                            |this, _: &PastePlain, window, cx| {
-                                                let text = cx
-                                                    .read_from_clipboard()
-                                                    .and_then(|item| item.text())
-                                                    .unwrap_or_default();
-                                                if !text.is_empty() {
-                                                    this.composer.update(cx, |c, cx| {
-                                                        c.replace(text, window, cx)
-                                                    });
-                                                    this.track_mention(cx);
-                                                    this.track_emoji(window, cx);
-                                                    cx.notify();
-                                                }
-                                            },
-                                        ))
-                                        // The @ picker's keys and the emoji row's, before the
-                                        // textarea's own.
-                                        .capture_action(cx.listener(
-                                            |this, e: &Enter, window, cx| {
-                                                if !e.shift
-                                                    && !this.emoji_row_key(RowKey::Take, window, cx)
-                                                {
-                                                    this.mention_key(MentionKey::Take, window, cx)
-                                                }
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &IndentInline, window, cx| {
-                                                // Tab fills in the suggested next message.
-                                                if this.take_suggestion(window, cx) {
-                                                    cx.stop_propagation();
-                                                    return;
-                                                }
-                                                if !this.emoji_row_key(RowKey::Take, window, cx) {
-                                                    this.mention_key(MentionKey::Take, window, cx)
-                                                }
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &MoveLeft, window, cx| {
-                                                this.emoji_row_key(RowKey::Back, window, cx);
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &MoveRight, window, cx| {
-                                                this.emoji_row_key(RowKey::On, window, cx);
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &MoveUp, window, cx| {
-                                                if this.emoji_row_key(RowKey::Back, window, cx) {
-                                                    return;
-                                                }
-                                                this.mention_key(MentionKey::Up, window, cx);
-                                                this.composer_up(window, cx)
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &MoveDown, window, cx| {
-                                                if !this.emoji_row_key(RowKey::On, window, cx) {
-                                                    this.mention_key(MentionKey::Down, window, cx)
-                                                }
-                                            },
-                                        ))
-                                        .capture_action(cx.listener(
-                                            |this, _: &Escape, window, cx| {
-                                                if this.emoji_row_key(RowKey::Shut, window, cx) {
-                                                    return;
-                                                }
-                                                // Esc sets the suggested next message aside.
-                                                if this.ghost_shown {
-                                                    this.model.set_suggestion_aside();
-                                                    cx.stop_propagation();
-                                                    cx.notify();
-                                                    return;
-                                                }
-                                                let open = this.mention.is_some();
-                                                this.mention_key(MentionKey::Shut, window, cx);
-                                                if !open {
-                                                    this.composer_escape(cx)
-                                                }
-                                            },
-                                        ))
-                                        .child(self.composer_textarea(cx))
-                                        .child(self.heard_overlay(cx))
-                                        .when_some(ghost, |d, words| {
-                                            d.child(self.suggestion_ghost(words))
-                                        }),
-                                )
-                                .when_some(emoji_button, |d, b| d.child(b.w(control_w)))
-                                // Dictation: loom's own, into the composer at the caret; then the
-                                // main button, voice mode, Send or Stop.
-                                .child(self.composer_mic(cx).w(control_w))
-                                .child(self.composer_main(main, cx)),
-                        )
-                        .when(self.recording(), |d| d.child(self.recording_strip(cx))),
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &Paste, window, cx| {
+                                                    if this.paste_files(cx) {
+                                                        cx.stop_propagation();
+                                                        return;
+                                                    }
+                                                    let item = cx.read_from_clipboard();
+                                                    let text = item
+                                                        .as_ref()
+                                                        .and_then(|item| item.text())
+                                                        .unwrap_or_default();
+                                                    // What was copied from here, with its emoji.
+                                                    let kept = item
+                                                        .as_ref()
+                                                        .and_then(|item| item.metadata());
+                                                    if let Some(words) = crate::emoji::pasted(
+                                                        &text,
+                                                        kept.map(String::as_str),
+                                                    ) {
+                                                        cx.stop_propagation();
+                                                        this.composer.update(cx, |c, cx| {
+                                                            c.replace(words, window, cx)
+                                                        });
+                                                        return;
+                                                    }
+                                                    // A card's link, with Acta connected, as its pill.
+                                                    if let Some(url) = model::pasted_card(&text)
+                                                        .filter(|_| {
+                                                            !this.model.acta_boards.is_empty()
+                                                        })
+                                                    {
+                                                        cx.stop_propagation();
+                                                        let url = url.to_string();
+                                                        this.composer.update(cx, |c, cx| {
+                                                            paste_card(c, &url, window, cx)
+                                                        });
+                                                        if let Some(f) =
+                                                            this.model.preview_card(&url)
+                                                        {
+                                                            this.send(f);
+                                                        }
+                                                        cx.notify();
+                                                    } else if let Some(url) =
+                                                        model::pasted_link(&text)
+                                                    {
+                                                        cx.stop_propagation();
+                                                        let url = url.to_string();
+                                                        this.composer.update(cx, |c, cx| {
+                                                            paste_link(c, &url, window, cx)
+                                                        });
+                                                        if let Some(f) =
+                                                            this.model.preview_link(&url)
+                                                        {
+                                                            this.send(f);
+                                                        }
+                                                        cx.notify();
+                                                    }
+                                                },
+                                            ))
+                                            // Ctrl+Shift+V (⌘⇧V): what's copied as plain text, a
+                                            // link too.
+                                            .on_action(cx.listener(
+                                                |this, _: &PastePlain, window, cx| {
+                                                    let text = cx
+                                                        .read_from_clipboard()
+                                                        .and_then(|item| item.text())
+                                                        .unwrap_or_default();
+                                                    if !text.is_empty() {
+                                                        this.composer.update(cx, |c, cx| {
+                                                            c.replace(text, window, cx)
+                                                        });
+                                                        this.track_mention(cx);
+                                                        this.track_emoji(window, cx);
+                                                        cx.notify();
+                                                    }
+                                                },
+                                            ))
+                                            // The @ picker's keys and the emoji row's, before the
+                                            // textarea's own.
+                                            .capture_action(cx.listener(
+                                                |this, e: &Enter, window, cx| {
+                                                    if !e.shift
+                                                        && !this.emoji_row_key(
+                                                            RowKey::Take,
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    {
+                                                        this.mention_key(
+                                                            MentionKey::Take,
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    }
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &IndentInline, window, cx| {
+                                                    // Tab fills in the suggested next message.
+                                                    if this.take_suggestion(window, cx) {
+                                                        cx.stop_propagation();
+                                                        return;
+                                                    }
+                                                    if !this.emoji_row_key(RowKey::Take, window, cx)
+                                                    {
+                                                        this.mention_key(
+                                                            MentionKey::Take,
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    }
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &MoveLeft, window, cx| {
+                                                    this.emoji_row_key(RowKey::Back, window, cx);
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &MoveRight, window, cx| {
+                                                    this.emoji_row_key(RowKey::On, window, cx);
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &MoveUp, window, cx| {
+                                                    if this.emoji_row_key(RowKey::Back, window, cx)
+                                                    {
+                                                        return;
+                                                    }
+                                                    this.mention_key(MentionKey::Up, window, cx);
+                                                    this.composer_up(window, cx)
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &MoveDown, window, cx| {
+                                                    if !this.emoji_row_key(RowKey::On, window, cx) {
+                                                        this.mention_key(
+                                                            MentionKey::Down,
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    }
+                                                },
+                                            ))
+                                            .capture_action(cx.listener(
+                                                |this, _: &Escape, window, cx| {
+                                                    if this.emoji_row_key(RowKey::Shut, window, cx)
+                                                    {
+                                                        return;
+                                                    }
+                                                    // Esc sets the suggested next message aside.
+                                                    if this.ghost_shown {
+                                                        this.model.set_suggestion_aside();
+                                                        cx.stop_propagation();
+                                                        cx.notify();
+                                                        return;
+                                                    }
+                                                    let open = this.mention.is_some();
+                                                    this.mention_key(MentionKey::Shut, window, cx);
+                                                    if !open {
+                                                        this.composer_escape(cx)
+                                                    }
+                                                },
+                                            ))
+                                            .child(self.composer_textarea(cx))
+                                            .child(self.heard_overlay(cx))
+                                            .when_some(ghost, |d, words| {
+                                                d.child(self.suggestion_ghost(words))
+                                            }),
+                                    )
+                                    .when_some(emoji_button, |d, b| d.child(b.w(control_w)))
+                                    // Dictation: loom's own, into the composer at the caret; then the
+                                    // main button, voice mode, Send or Stop.
+                                    .child(self.composer_mic(cx).w(control_w))
+                                    .child(self.composer_main(main, cx))
+                                }),
+                        ),
                 ),
         );
         let continue_button = match agent.as_ref() {
@@ -15604,11 +15987,10 @@ ACTA_KEY=secret:ACTA_KEY",
                             .flex_1()
                             .min_h_0()
                             .relative()
-                            // Up under the title bar, which is drawn over it (`title_over`).
                             .mt(px(-under))
-                            // Where the list is, with its scrollbar, below the title bar:
-                            // the primary button down there holds off rows that would
-                            // move under it (`pointer_catcher`, `rebuild_rows`).
+                            // Where the list is, with its scrollbar: the primary button
+                            // down there holds off rows that would move under it
+                            // (`pointer_catcher`, `rebuild_rows`).
                             .child(
                                 canvas(
                                     move |bounds, _, _| list_at.set(Some(bounds)),
@@ -15820,7 +16202,48 @@ ACTA_KEY=secret:ACTA_KEY",
             .text_color(p.ink)
             .child("Pick a brain");
         if !self.model.programs_known {
-            return heading;
+            let mut skeleton = div()
+                .w_full()
+                .max_w(px(374.))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .rounded(px(16.))
+                .border_1()
+                .border_color(p.line)
+                .bg(p.bg);
+            for (i, (title_w, status_w)) in [(112.0, 56.0), (96.0, 64.0)].into_iter().enumerate() {
+                skeleton = skeleton.child(
+                    div()
+                        .h(px(66.))
+                        .px(px(19.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .when(i > 0, |d| d.border_t_1().border_color(p.line))
+                        .child(div().size(px(25.)).rounded(px(7.)).bg(p.raised))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().w(px(title_w)).h(px(12.)).rounded_full().bg(p.raised)),
+                        )
+                        .child(div().w(px(status_w)).h(px(10.)).rounded_full().bg(p.raised)),
+                );
+            }
+            return div()
+                .w_full()
+                .max_w(px(600.))
+                .min_h_0()
+                .px(px(20.))
+                .py(px(12.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(20.))
+                .child(heading.flex_none())
+                .child(skeleton);
         }
         if self.model.programs.is_empty() || self.make.browse_registry {
             return self.install_brain_step(cx);
@@ -20794,13 +21217,8 @@ ACTA_KEY=secret:ACTA_KEY",
         self.settings_page("people-page", "People", None, groups)
     }
 
-    /// The window's title bar: it drags the window, with what's on it, and ends in loom's
-    /// own minimise, maximise and close. On Windows they're the system's hit areas, so
-    /// they behave as the system's do, Snap layouts and all. macOS keeps its traffic
-    /// lights, through GPUI Kit's bar.
-    /// The title bar over the main column, drawn after it: the chat's list passes under it
-    /// (`chat_under`), hidden behind the header and fading out towards its foot, and a
-    /// click on it never reaches what's under it.
+    /// The title bar over the main column in docked mode: the chat's list passes under it,
+    /// hidden behind the header and fading out towards its foot.
     fn title_over(&self, window: &Window, content: Div) -> Div {
         div()
             .absolute()
@@ -20815,14 +21233,22 @@ ACTA_KEY=secret:ACTA_KEY",
             .child(self.title_bar(window, content, transparent_black()))
     }
 
-    /// The window's title bar, with no ground of its own: what's behind it shows.
+    /// The window's title bar: it drags the window, with what's on it, and ends in loom's
+    /// own minimise, maximise and close. On Windows they're the system's hit areas, so
+    /// they behave as the system's do, Snap layouts and all. macOS keeps its traffic
+    /// lights, through GPUI Kit's bar.
     fn title_bar(&self, window: &Window, content: Div, line: Hsla) -> AnyElement {
         let p = self.p;
+        let bg = if self.prefs.docked_sidebar {
+            transparent_black()
+        } else {
+            p.bg
+        };
         if cfg!(target_os = "macos") {
             return TitleBar::new()
                 .h(px(layout::TITLEBAR))
                 .pl(px(0.0))
-                .bg(transparent_black())
+                .bg(bg)
                 .border_color(line)
                 .child(content)
                 .into_any_element();
@@ -20862,6 +21288,7 @@ ACTA_KEY=secret:ACTA_KEY",
             .flex_none()
             .flex()
             .items_center()
+            .bg(bg)
             .border_b_1()
             .border_color(line)
             .child(
@@ -24674,16 +25101,19 @@ ACTA_KEY=secret:ACTA_KEY",
         match at {
             Some(ix) => {
                 self.jumping = None;
-                // Its top lands at the title bar's foot, not under it.
                 let under = self.chat_under;
                 self.scroller.update(cx, |s, cx| {
-                    s.scroll_to_offset(
-                        ListOffset {
-                            item_ix: ix,
-                            offset_in_item: px(-under),
-                        },
-                        cx,
-                    );
+                    if under > 0.0 {
+                        s.scroll_to_offset(
+                            ListOffset {
+                                item_ix: ix,
+                                offset_in_item: px(-under),
+                            },
+                            cx,
+                        );
+                    } else {
+                        s.scroll_to_item(ix, cx);
+                    }
                 });
                 // A find's match is marked in it already.
                 if std::mem::take(&mut self.jump_quiet) {
@@ -33762,21 +34192,21 @@ fn drawer_side(side: Div, left: f32) -> Div {
     side.absolute().left(px(left)).top_0().occlude()
 }
 
-/// A row's mark in the open sidebar's list, in a slot as wide as an agent's thread there,
-/// so a smaller mark has its middle where the others' is (`SIDE_MARK_LEFT`).
-fn side_mark(mark: impl IntoElement) -> Div {
+/// A row's mark in the docked open sidebar's list, in a slot as wide as an agent's thread
+/// there, so a smaller mark has its middle where the others' is (`SIDE_MARK_LEFT`).
+pub(super) fn side_mark(mark: impl IntoElement) -> Div {
     div()
-        .w(px(RAIL_MARK))
+        .w(px(DOCKED_RAIL_MARK))
         .flex_none()
         .flex()
         .justify_center()
         .child(mark)
 }
 
-/// A button at the open sidebar's foot, centred where the rail's column has it.
+/// A button at the docked open sidebar's foot, centred where the rail's column has it.
 fn rail_slot(child: impl IntoElement) -> Div {
     div()
-        .w(px(RAIL_ROW))
+        .w(px(DOCKED_RAIL_ROW))
         .flex_none()
         .flex()
         .justify_center()
@@ -34113,9 +34543,6 @@ mod placeholder_tests {
     }
 }
 
-// In a narrow window the open sidebar slides over the chat with a shade under it, whose
-// press closes it. A press on a row in it reaches the row alone, so the row's click
-// opens its chat rather than the press closing the sidebar first.
 #[cfg(test)]
 mod drawer_tests {
     use super::drawer_side;
@@ -34126,8 +34553,6 @@ mod drawer_tests {
         Window,
     };
 
-    /// The shade and, while it isn't shut, the sidebar over it with one row, as `render`
-    /// draws them for the drawer.
     #[derive(Default)]
     struct Drawer {
         shut: bool,
@@ -34196,7 +34621,6 @@ mod drawer_tests {
         let (shut, picked) = cx.update(|_, cx| (view.read(cx).shut, view.read(cx).picked));
         assert!(picked, "the row took the click");
         assert!(!shut, "the shade under the sidebar took nothing");
-        // Beside the sidebar, the shade closes it.
         click(point(px(400.), px(120.)), cx);
         assert!(cx.update(|_, cx| view.read(cx).shut));
     }
@@ -35359,8 +35783,9 @@ impl Render for Loom {
         // The star card comes up at the whole sidebar's foot, not beside the rail.
         self.star_room = !railed;
         self.lights = cfg!(target_os = "macos") && !lights_gone(window);
-        // Beside the rail the header starts where it starts beside the whole sidebar: the
-        // rail's edge opens the sidebar (`rail_edge`), so nothing sits after the lights.
+        // Beside the rail, a Mac's traffic lights reach past it, so the title bar has the
+        // control that opens the sidebar after them, its icon where the knot is in the
+        // whole sidebar, and then the header.
         let room = self.header_room(ww, railed, window);
         let header = if focused {
             div().flex_1()
@@ -35420,26 +35845,35 @@ impl Render for Loom {
             .when(!drawer && !live && !focused, |d| {
                 d.child(self.sidebar(railed, ww, window.is_a11y_active(), cx))
             })
-            .child(
-                div()
+            .child({
+                let main_col = div()
                     .flex_1()
                     .min_w_0()
                     .h_full()
                     .flex()
                     .flex_col()
-                    .relative()
-                    // The title bar's room; the title bar itself is drawn over the chat,
-                    // whose list passes under it (`title_over`).
-                    .child(div().h(px(layout::TITLEBAR)).flex_none())
-                    .child(main)
-                    .child(self.title_over(window, header))
+                    .relative();
+                let main_col = if self.prefs.docked_sidebar {
+                    main_col
+                        .child(div().h(px(layout::TITLEBAR)).flex_none())
+                        .child(main)
+                        .child(self.title_over(window, header))
+                } else {
+                    main_col
+                        .child(self.title_bar(window, header, transparent_black()))
+                        .child(main)
+                };
+                main_col
                     .when(!railed && !drawer && !live && !focused, |d| {
                         d.child(self.bar_edge(whole_w, cx))
                     })
-                    .when(railed && !live && !focused, |d| d.child(self.rail_edge(cx)))
+                    .when(
+                        self.prefs.docked_sidebar && railed && !live && !focused,
+                        |d| d.child(self.rail_edge(cx)),
+                    )
                     .when_some(menu, |d, m| d.child(m))
-                    .when_some(beside, |d, c| d.child(c)),
-            )
+                    .when_some(beside, |d, c| d.child(c))
+            })
             .when(drawer, |d| {
                 let k = if cx.reduce_motion() {
                     1.
@@ -35465,6 +35899,28 @@ impl Render for Loom {
                     self.sidebar(false, ww, window.is_a11y_active(), cx),
                     (k - 1.) * whole_w,
                 ))
+            })
+            .when(!self.prefs.docked_sidebar && !live && !focused, |d| {
+                let server_open = self.popup.is_some_and(is_server);
+                let settings_open = self.popup.is_some() && !server_open;
+                let left = if self.lights { LIGHTS_END } else { space::S };
+                d.child(
+                    div()
+                        .id("corner-tools")
+                        .absolute()
+                        .top_0()
+                        .left(px(left))
+                        .h(px(layout::TITLEBAR))
+                        .pb(px(CORNER_INSET))
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .child(self.active_server(server_open, cx))
+                        .child(self.gear(settings_open, cx))
+                        .when(!railed, |d| {
+                            d.children(self.update_icon(whole_w < 230. || self.lights, cx))
+                        }),
+                )
             })
             // From the rail, the update popup comes out beside it, past the rail's edge.
             .when_some(
@@ -36096,10 +36552,6 @@ pub(crate) const LIGHTS: (f32, f32) = (16.0, 17.0);
 const LIGHTS_END: f32 = LIGHTS.0 + 60.0 + LIGHTS.0;
 /// How wide a small icon is drawn, in its button.
 const ICON_GLYPH: f32 = 14.0;
-/// On a Mac, the room before onboarding's Back in the title bar, so its icon is where the
-/// knot is in the whole sidebar. It was measured beside the rail when that was 88 wide,
-/// and stays put now that the rail is wider.
-const LIGHTS_PAD: f32 = LIGHTS_END - (control::ICON_SMALL - ICON_GLYPH) / 2.0 - 88.0;
 /// How wide an extra-small icon is drawn, as a chevron.
 const CHEVRON: f32 = 12.0;
 /// The sound chip's level bars: four, each this wide and this tall at most, this far
@@ -36117,9 +36569,6 @@ const BRAIN_GAP: f32 = space::XS + 2.0;
 /// this wide, 2 apart, with `space::S` either side of the three.
 const CORNER_CENTER: f32 = 24.;
 const CORNER_INSET: f32 = layout::TITLEBAR - 2. * CORNER_CENTER;
-/// How far down the title bar a list passing under it is hidden outright, past what's in
-/// the title bar; below that it fades in, to the title bar's foot (`under_fade`).
-const UNDER_SOLID: f32 = 2. * CORNER_CENTER;
 const WINDOW_BUTTON: f32 = 28.;
 const WINDOW_BUTTONS: f32 = 3. * WINDOW_BUTTON + 13. + space::S;
 
@@ -36189,24 +36638,18 @@ fn tip_beside(
 const TIP_WAIT: f32 = 1.2;
 
 /// An agent's square on the rail.
-const RAIL_ROW: f32 = 50.0;
-/// How big an agent's thread or picture is drawn on its tile on the rail.
-const RAIL_MARK: f32 = 37.0;
-/// How wide the rail's column of tiles is, centred on the rail.
-const RAIL_COLUMN: f32 = 64.0;
-/// The settings gear and the server at the rail's foot.
-const RAIL_TOOL: f32 = 40.0;
-/// Where the middle of the rail's column is, from the sidebar's left edge: the open
-/// sidebar's marks and buttons line up on it too.
-const RAIL_CENTRE: f32 = layout::RAIL / 2.;
-/// An agent's row in the open sidebar: its name over what it's on or what was said last.
+const RAIL_ROW: f32 = 42.0;
+/// Docked sidebar mode sizing (Settings -> Appearance -> Sidebar: Docked).
+const UNDER_SOLID: f32 = 2. * CORNER_CENTER;
+const DOCKED_RAIL_ROW: f32 = 50.0;
+const DOCKED_RAIL_MARK: f32 = 37.0;
+const DOCKED_RAIL_COLUMN: f32 = 64.0;
+const DOCKED_RAIL_TOOL: f32 = 40.0;
+const DOCKED_RAIL_CENTRE: f32 = layout::RAIL / 2.;
 const SIDE_ROW: f32 = 54.0;
-/// How far in from the open sidebar's edges its list is (`whole_sidebar`).
 const SIDE_LIST: f32 = 10.0;
-/// Where a row in the open sidebar's list starts its mark, a slot `RAIL_MARK` wide, so the
-/// mark's middle is on `RAIL_CENTRE` as the rail's are and the foot's buttons: past the
-/// list's own `SIDE_LIST` and `agent_list`'s `space::S`.
-const SIDE_MARK_LEFT: f32 = RAIL_CENTRE - SIDE_LIST - space::S - RAIL_MARK / 2.;
+pub(super) const SIDE_MARK_LEFT: f32 =
+    DOCKED_RAIL_CENTRE - SIDE_LIST - space::S - DOCKED_RAIL_MARK / 2.;
 const UPDATE_WIDTH: f32 = 90.;
 /// A pinned agent's tile: three across the sidebar, inside its sides, a little apart.
 const TILE: f32 = ((layout::SIDEBAR - 2.0 * space::S - 2.0 * space::XS) / 3.0) as i32 as f32;
@@ -36218,12 +36661,15 @@ fn tile_size(sidebar_w: f32) -> f32 {
 /// The box a tile draws the agent's thread in.
 const TILE_THREAD: (f32, f32) = (52.0, 36.0);
 
-/// What the rail's edge does, under the pointer.
+/// The sidebar's collapse and open, under the pointer.
+#[cfg(target_os = "macos")]
+const BAR_COLLAPSE: &str = "Collapse sidebar  ⌘B";
+#[cfg(not(target_os = "macos"))]
+const BAR_COLLAPSE: &str = "Collapse sidebar  Ctrl+B";
 #[cfg(target_os = "macos")]
 const BAR_OPEN: &str = "Open sidebar  ⌘B";
 #[cfg(not(target_os = "macos"))]
 const BAR_OPEN: &str = "Open sidebar  Ctrl+B";
-/// What search at the open sidebar's top does, under the pointer: the quick switcher.
 #[cfg(target_os = "macos")]
 const SIDE_SEARCH: &str = "Search  ⌘K";
 #[cfg(not(target_os = "macos"))]
@@ -36804,6 +37250,7 @@ struct PageList {
 #[derive(PartialEq)]
 struct SidebarKey {
     railed: bool,
+    docked: bool,
     width: i32,
     lights: bool,
     p: Palette,
@@ -36852,7 +37299,6 @@ struct SidebarAgent {
     mood: Mood,
     finished: Option<Instant>,
     preview: String,
-    /// What was said last in its chat (`Model::said`).
     said: Option<String>,
     unread: bool,
     asks: Vec<model::Ask>,
@@ -36920,8 +37366,6 @@ struct ChatInputs {
     width: f32,
     p: Palette,
     pad: Option<f32>,
-    /// How far the list reaches up under the title bar (`Loom::chat_under`): its first
-    /// row starts that much further down, and pages in it stop at the title bar's foot.
     under: f32,
     /// Allow held on a risky question, and the one a plain click said to hold (`Model::hold_shown`).
     hold: HoldShown,
@@ -37271,7 +37715,6 @@ impl Render for ChatList {
         div()
             .size_full()
             .relative()
-            // A page's web view stops at the title bar's foot, which the list passes under.
             .child(
                 canvas(
                     move |bounds, _, _| crate::inline_page::chat_view(bounds, cut),
@@ -37852,11 +38295,9 @@ fn chat_list(
     .with_bottom_fade(p.bg)
     .with_list_style({
         let mut s = StyleRefinement::default();
-        // Under the title bar the first row starts clear of it, with the list's own 8 over it.
         if under > 0.0 {
             s.padding.top = Some(px(under + 8.0).into());
         }
-        // The last message scrolls up clear of the small browser window.
         if let Some(pad) = pad {
             s.padding.bottom = Some(px(pad).into());
         }

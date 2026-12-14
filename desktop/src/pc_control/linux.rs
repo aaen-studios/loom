@@ -171,6 +171,10 @@ pub fn input_origin() -> (i32, i32) {
     x11::main_origin()
 }
 
+pub fn run_input<T, F: FnOnce() -> T>(f: F) -> T {
+    f()
+}
+
 pub fn hear_person(_on: bool, _to: Sender<Value>) {}
 
 mod x11 {

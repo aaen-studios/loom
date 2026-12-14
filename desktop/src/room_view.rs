@@ -230,6 +230,8 @@ impl Loom {
             self.model.open_room.as_deref() == Some(r.id.as_str()) && self.screen == Screen::Chat;
         let unread = self.model.room_unread(&r.id);
         let (id, menu_id) = (r.id.clone(), r.id.clone());
+        let docked = self.prefs.docked_sidebar;
+        let mark = self.room_mark(r, 26.0, 14.0);
         div()
             .id(SharedString::from(format!("room-{}", r.id)))
             .role(Role::Button)
@@ -237,8 +239,7 @@ impl Loom {
             .flex()
             .items_center()
             .gap(px(space::M))
-            // Its weave's middle where the rail's is, as an agent's row has its thread.
-            .pl(px(SIDE_MARK_LEFT))
+            .pl(px(if docked { SIDE_MARK_LEFT } else { space::M }))
             .pr(px(space::M))
             .py(px(space::S))
             .rounded(px(radius::ROW))
@@ -255,7 +256,11 @@ impl Loom {
                     this.open_ctx(e.position, Ctx::Room(menu_id.clone()), cx);
                 }),
             )
-            .child(side_mark(self.room_mark(r, 26.0, 14.0)))
+            .child(if docked {
+                side_mark(mark).into_any_element()
+            } else {
+                mark.into_any_element()
+            })
             .child(
                 div()
                     .flex_1()

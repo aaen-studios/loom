@@ -32,7 +32,7 @@ Loom keeps them sealed with the instance's `secret.key`, never shows their value
 
 ## Making an agent
 
-Choose the **+** at the foot of the sidebar or the rail, then **New agent**. **Pick a brain** lists installed programs and their sign-in status. Pick one, sign in or choose an account if needed, then name the agent. The owner can also install another program from **More brains**.
+Choose the **+** above the sidebar's list or below the rail's agents, then **New agent**. **Pick a brain** lists installed programs and their sign-in status. Pick one, sign in or choose an account if needed, then name the agent. The owner can also install another program from **More brains**.
 
 An agent has instructions, a permission mode (how often it asks first), and the MCP servers and skills it gets. Agents can change their own instructions, and you can go back to an earlier version.
 
