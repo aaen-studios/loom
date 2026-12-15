@@ -64,9 +64,12 @@ extension Sample {
             ["id": "msg_81", "conversation": "c_8", "role": "agent", "at": 1, "blocks": [["kind": "text", "text": "Three fit. The **Dell U2724D** is the best of them, at 3 790 kr.", "answer": true]]],
         ]
         // When each chat's newest message is from, and whether it's read.
+        let cal = Calendar.current
+        let yesterdayDate = cal.date(byAdding: .day, value: -1, to: Date(timeIntervalSince1970: Double(now) / 1000)) ?? Date(timeIntervalSince1970: Double(now - day) / 1000)
+        let yesterday = Int(yesterdayDate.timeIntervalSince1970 * 1000)
         let when: [String: (Int, Bool)] = [
             "c_9": (now - 4 * min, false), "c_1": (now - 52 * min, true), "c_2": (now - 3 * hour, true),
-            "c_3": (now - 26 * hour, false), "c_4": (now - 2 * day - 5 * hour, true), "c_7": (now - 4 * day, true),
+            "c_3": (yesterday, false), "c_4": (now - 2 * day - 5 * hour, true), "c_7": (now - 4 * day, true),
             "c_8": (now - 9 * day, true), "c_5": (now - 2 * day - 6 * hour, true),
         ]
         for (id, (at, read)) in when {
