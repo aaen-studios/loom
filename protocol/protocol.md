@@ -234,15 +234,15 @@ Login needed, with the device token in `Authorization: Bearer <token>`. The body
 
 - `file` is the file's SHA-256 in lowercase hex. The instance keeps each file once, by it, so sending one again costs nothing and gives the same answer.
 - `name` is the name made safe for any system: no folders, and nothing Windows refuses.
-- `mime` is what the bytes say for PNG, JPEG, GIF, WebP and PDF, else the `Content-Type` sent, else what the name's extension says.
-- `width` and `height`, for a PNG, JPEG, GIF or WebP, are its size in pixels as it shows, read from its header: a JPEG its EXIF turns a quarter has them swapped. They're left out for any other file, and for a picture whose header can't be read. A `file` block has them too, so an app lays a picture out before it's fetched; one kept before 0.2.10 has them once it's sent again, and until then an app goes by its thumbnail's shape.
+- `mime` is what the bytes say for PNG, JPEG, GIF, WebP, PDF, MP4 (`video/mp4`), MOV (`video/quicktime`) and WebM (`video/webm`), else the `Content-Type` sent, else what the name's extension says. A file sent as `video/mp4`, `video/quicktime`, `video/x-m4v` or `video/webm` whose bytes aren't one is kept as `application/octet-stream` ([docs/chat.md, "Videos"](../docs/chat.md#videos)).
+- `width` and `height`, for a PNG, JPEG, GIF or WebP, are its size in pixels as it shows, read from its header: a JPEG its EXIF turns a quarter has them swapped. For an MP4 or a MOV they're its first video track's, from its header (`tkhd`), swapped where the track's matrix turns it a quarter. They're left out for any other file, and for a picture or a video whose header can't be read. A `file` block has them too, so an app lays a picture out before it's fetched; one kept before 0.2.10 has them once it's sent again, and until then an app goes by its thumbnail's shape.
 - `413` with `storage_full` when the file would take the person over the space the owner gives each person (`loom files limit`).
 
 A file goes in a message by its `file`, in [`send`](#send)'s `files`.
 
 ### `GET /files/<sha256>`
 
-Login needed, as above. The file, with its type, for whoever uploaded it or got it from an agent, and `404` for anyone else. With `?thumb`, a thumbnail of a PNG or JPEG image instead, at most 512 pixels a side, turned the way a photo's EXIF says it shows (the thumbnail keeps no EXIF), as a JPEG, or a PNG when it has transparency. It's made just after the upload; until it's there, and for files that have none, `?thumb` gives the file itself. Both are cached for good (`Cache-Control: private, immutable`), since a file's name is its content, except the file given while its thumbnail is still being made: that one has `X-Loom-Thumb: not-yet` and `Cache-Control: no-store`, and the core shows it without keeping it as the thumbnail.
+Login needed, as above. The file, with its type and `X-Content-Type-Options: nosniff`, for whoever uploaded it or got it from an agent, and `404` for anyone else. With `?thumb`, a thumbnail of a PNG or JPEG image instead, at most 512 pixels a side, turned the way a photo's EXIF says it shows (the thumbnail keeps no EXIF), as a JPEG, or a PNG when it has transparency. It's made just after the upload; until it's there, and for files that have none, `?thumb` gives the file itself. Both are cached for good (`Cache-Control: private, immutable`), since a file's name is its content, except the file given while its thumbnail is still being made: that one has `X-Loom-Thumb: not-yet` and `Cache-Control: no-store`, and the core shows it without keeping it as the thumbnail.
 
 ### `GET /emoji/<id>`
 

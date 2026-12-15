@@ -363,6 +363,39 @@ struct FileRef: Equatable, Sendable {
         ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(mime)
     }
 
+    /// Whether it's a video loom's player plays in the chat (docs/chat.md, "Videos"): an
+    /// MP4, a MOV or an M4V, as a view's `<video>` takes. A WebM is a file.
+    var isVideo: Bool {
+        ["video/mp4", "video/quicktime", "video/x-m4v"].contains(mime)
+    }
+
+    /// The name a video is fetched by: its own, with the end its type says where it has
+    /// none of the three, since AVFoundation goes by it.
+    var videoName: String {
+        let low = name.lowercased()
+        if [".mp4", ".mov", ".m4v"].contains(where: { low.hasSuffix($0) }) { return name }
+        let end = mime == "video/quicktime" ? "mov" : mime == "video/x-m4v" ? "m4v" : "mp4"
+        return "\(name).\(end)"
+    }
+
+    /// The id of the view a video sent in a message is drawn as, by its file: what its
+    /// player and its sound go by, with the message's id (`WeftAudio.key`).
+    static func videoViewID(_ file: String) -> String { "video-\(file)" }
+
+    /// The Weft view a video in the chat is drawn as: one `<video>` (`media` in
+    /// docs/weft-ir.md), with loom's own player and its bar, its corners a picture's,
+    /// its picture's shape the instance said, or 16:9. It plays once it's tapped, muted
+    /// until its volume is (docs/weft-spec.md, "Audio and video"), as on the desktop.
+    var videoView: WeftView? {
+        let r = JSON.number(Double(Tokens.Radius.bubble))
+        var node: [String: JSON] = [
+            "t": "media", "id": "video", "kind": "video",
+            "file": JSON(file), "name": JSON(videoName), "s": ["r": [r, r, r, r]],
+        ]
+        if let size = shownSize { node["aspect"] = .number(Double(size.width / size.height)) }
+        return WeftView(["id": JSON(FileRef.videoViewID(file)), "v": 2, "tree": .object(node)])
+    }
+
     /// Whether it's a page an agent made (html_render), which the chat shows by its
     /// picture (docs/agents-that-do-things.md, "Pages in the chat").
     var isPage: Bool {
@@ -3876,6 +3909,14 @@ final class Model {
             let id = id("app.get")
             getting[id] = (sha, false)
             out.append(["t": "file.get", "id": JSON(id), "file": JSON(sha), "name": JSON(names[sha] ?? "picture")])
+        }
+        // And each video sent in the chat, whole and by a name with its end, as a view's
+        // is: its player needs the file (docs/chat.md, "Videos").
+        for f in viewBlocks.compactMap(\.file).filter(\.isVideo) {
+            if files[f.file] != nil || !gettingKeys.insert(f.file).inserted { continue }
+            let id = id("app.get")
+            getting[id] = (f.file, false)
+            out.append(["t": "file.get", "id": JSON(id), "file": JSON(f.file), "name": JSON(f.videoName)])
         }
         // And each view's tree for what was picked in it, again where it changed.
         out += weftSettle()

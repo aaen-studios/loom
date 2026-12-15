@@ -67,7 +67,9 @@ module tests.fake_agent.main
 //     /crash              exits with status 3 in the middle of the turn
 //     /files              says what files came with the prompt: "image MIME"
 //                         for an image, "link NAME" for a link to a file that
-//                         exists, "missing NAME" for one that doesn't
+//                         exists ("link NAME video/mp4 SIZE" for a video, with
+//                         the type and size the link gives), "missing NAME" for
+//                         one that doesn't
 //     /image              sends back a small PNG
 //     /link PATH          sends back a link to the file at PATH (resource_link)
 //     /write PATH TEXT    writes TEXT, with each \n in it a line break, to the file
@@ -1286,7 +1288,10 @@ impl Agent {
                 } else if kind == "resource_link" {
                     let name = (b.get(String("name")) ?? Json.Null).as_str() ?? String()
                     let found = fs.exists(path_of((b.get(String("uri")) ?? Json.Null).as_str() ?? String()))
-                    got.push(if found { "link {name}" } else { "missing {name}" })
+                    let mime = (b.get(String("mimeType")) ?? Json.Null).as_str() ?? String()
+                    let size = (b.get(String("size")) ?? Json.Null).as_i64() ?? 0
+                    let video = if mime.starts_with("video/") { " {mime} {size}" } else { String() }
+                    got.push(if found { "link {name}{video}" } else { "missing {name}" })
                 } else if let t = (b.get(String("text")) ?? Json.Null).as_str() {
                     sent_chars += i64.wrap(u64(t.len()))
                     // What loom says about where the person is, not a step.

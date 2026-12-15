@@ -3603,6 +3603,58 @@ impl FileRef {
         )
     }
 
+    /// Whether it's a video loom's player plays (docs/chat.md, "Videos"): an MP4, a MOV
+    /// or an M4V, as a view's `<video>` takes. A WebM is a file.
+    pub fn video_type(&self) -> bool {
+        matches!(
+            self.mime.as_str(),
+            "video/mp4" | "video/quicktime" | "video/x-m4v"
+        )
+    }
+
+    /// Whether the chat shows it with loom's player: a video, where the app has the
+    /// system's decoder for its pictures (`weft::video`). On Linux it's a file, which
+    /// opens in the person's own player.
+    pub fn video(&self) -> bool {
+        self.video_type() && crate::weft::video::DECODES
+    }
+
+    /// The name a video is fetched by: its own, with the end its type says where it has
+    /// none of the three, since the system's decoder goes by it.
+    pub fn video_name(&self) -> String {
+        let low = self.name.to_ascii_lowercase();
+        if [".mp4", ".mov", ".m4v"].iter().any(|e| low.ends_with(e)) {
+            return self.name.clone();
+        }
+        let end = match self.mime.as_str() {
+            "video/quicktime" => "mov",
+            "video/x-m4v" => "m4v",
+            _ => "mp4",
+        };
+        format!("{}.{end}", self.name)
+    }
+
+    /// The Weft view `id` a video in the chat is drawn as: one `<video>` (`media` in
+    /// docs/weft-ir.md), with loom's own player and its bar, its corners a picture's,
+    /// its picture's shape the instance said, or 16:9.
+    /// It plays once it's pressed, muted until its volume is (docs/weft-spec.md, "Audio
+    /// and video").
+    pub fn video_view(&self, id: &str) -> Option<crate::weft::View> {
+        let r = crate::tokens::radius::BUBBLE;
+        let mut node = json!({
+            "t": "media",
+            "id": "video",
+            "kind": "video",
+            "file": self.file,
+            "name": self.video_name(),
+            "s": {"r": [r, r, r, r]},
+        });
+        if let Some((w, h)) = self.shown_size() {
+            node["aspect"] = (f64::from(w) / f64::from(h)).into();
+        }
+        crate::weft::View::of(&json!({"id": id, "v": 2, "tree": node}))
+    }
+
     /// Whether it's a page, as an agent's html_render makes: the chat opens it beside
     /// itself, walled off, not in a browser.
     pub fn page(&self) -> bool {
@@ -3618,6 +3670,12 @@ impl FileRef {
             t.to_string()
         }
     }
+}
+
+/// The id of the view a video sent in a message is drawn as, by its file: what its
+/// player and its sound go by, with the message's id (`weft::audio::key`).
+pub fn video_view_id(file: &str) -> String {
+    format!("video-{file}")
 }
 
 /// A file picked to go with the next message.
@@ -13391,6 +13449,17 @@ impl Model {
                 }
             }
         }
+        // The videos sent in the chat, whole and by a name with their end, as a view's
+        // are: their player's decoder needs the file (docs/chat.md, "Videos").
+        for f in blocks
+            .iter()
+            .filter_map(|b| b.file.as_ref())
+            .filter(|f| f.video())
+        {
+            if whole_seen.insert(f.file.clone()) {
+                whole.push((f.file.clone(), f.video_name()));
+            }
+        }
         // And the agents' own pictures, wherever they show (docs/agents.md, "Its picture").
         for sha in self.agent_pictures() {
             if whole_seen.insert(sha.clone()) {
@@ -18642,6 +18711,63 @@ mod tests {
         let old =
             FileRef::of(&json!({"file": "aa", "name": "a.png", "mime": "image/png", "size": 9}));
         assert_eq!(old.shown_size(), None);
+    }
+
+    #[test]
+    fn a_video_is_drawn_as_a_view_of_one_player_and_fetched_whole() {
+        let clip = FileRef::of(
+            &json!({"file": "ab12", "name": "IMG_0042", "mime": "video/quicktime",
+            "size": 9, "width": 1080, "height": 1920}),
+        );
+        assert!(clip.video_type() && !clip.image());
+        assert_eq!(clip.video_name(), "IMG_0042.mov");
+        let named = FileRef::of(&json!({"file": "cd34", "name": "Demo.MP4", "mime": "video/mp4"}));
+        assert_eq!(named.video_name(), "Demo.MP4");
+        // A WebM is a file: the iPhone's and a Mac's decoders don't read it.
+        assert!(
+            !FileRef::of(&json!({"file": "ef", "name": "a.webm", "mime": "video/webm"}))
+                .video_type()
+        );
+        // One `<video>`, with its bar, its picture's shape, and nothing playing by itself.
+        let view = clip.video_view(&video_view_id(&clip.file)).expect("a view");
+        assert_eq!(view.id, "video-ab12");
+        assert_eq!(view.pictures(), vec!["ab12"]);
+        assert_eq!(view.media_names()["ab12"], "IMG_0042.mov");
+        let crate::weft::Kind::Media {
+            video,
+            controls,
+            autoplay,
+            looped,
+            aspect,
+            ..
+        } = &view.tree.kind
+        else {
+            panic!("not a player: {:?}", view.tree.kind);
+        };
+        assert!(*video && *controls && !*autoplay && !*looped);
+        assert!((aspect - 1080.0 / 1920.0).abs() < 1e-6);
+        let square = named.video_view("v").expect("a view");
+        assert!(
+            matches!(&square.tree.kind, crate::weft::Kind::Media { aspect, .. } if (aspect - 16.0 / 9.0).abs() < 1e-6)
+        );
+        // Shown in the chat, it's fetched whole, by its name, where the app plays it.
+        let mut m = Model::new();
+        let block = json!({"kind": "file", "file": "ab12", "name": "IMG_0042", "mime": "video/quicktime", "size": 9});
+        let msg =
+            m.message_of(&json!({"id": "msg_1", "role": "person", "at": 1, "blocks": [block]}));
+        m.messages.push(msg);
+        let asked = m.file_fetches();
+        let whole: Vec<(&str, &str)> = asked
+            .iter()
+            .filter(|f| f["thumb"].is_null())
+            .filter_map(|f| Some((f["file"].as_str()?, f["name"].as_str()?)))
+            .collect();
+        if crate::weft::video::DECODES {
+            assert_eq!(whole, vec![("ab12", "IMG_0042.mov")]);
+        } else {
+            assert!(whole.is_empty());
+        }
+        assert!(asked.iter().all(|f| f["thumb"].is_null()));
     }
 
     #[test]

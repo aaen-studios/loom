@@ -19,7 +19,7 @@ mod raster;
 #[cfg(test)]
 mod select_tests;
 pub mod sound;
-mod video;
+pub mod video;
 mod words;
 #[cfg(test)]
 mod words_tests;

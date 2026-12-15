@@ -18603,7 +18603,8 @@ impl Instance {
         if thumb and files.thumbable(mime.copy()) {
             return Response.new(200, mime, data).with_header(String("Cache-Control"), String("no-store")).with_header(String("X-Loom-Thumb"), String("not-yet"))
         }
-        return Response.new(200, mime, data).with_header(String("Cache-Control"), forever)
+        // What the type says, never what a browser would guess from the bytes.
+        return Response.new(200, mime, data).with_header(String("Cache-Control"), forever).with_header(String("X-Content-Type-Options"), String("nosniff"))
     }
 
     // POST /files?name=<name>: the body is the file, with its type in Content-Type.
@@ -18627,14 +18628,16 @@ impl Instance {
         // What the bytes say beats what was given, for the types loom shows or passes on.
         var mime = files.sniff(req.body) ?? (if given.len() > 0 and given != "application/octet-stream" { given } else { content_type(name.copy()) })
         if let semi = mime.find(";") { mime = mime[..semi].trim().copy() }
+        mime = files.kept_type(mime, req.body)
         let shown = try i.keep_file(user.copy(), sha.copy(), name.copy(), mime.copy(), req.body)
         return json_response(200, sized(Obj.new().s("file", sha).s("name", name).s("mime", mime).i("size", size), shown).done())
     }
 
     // Keeps a file's bytes under their SHA-256, once, notes that `user` has it, with a
-    // picture's width and height, which it gives, and has a thumbnail made of an image.
+    // picture's or a video's width and height, which it gives, and has a thumbnail
+    // made of an image.
     fn keep_file(i: mut Instance, user: String, sha: String, name: String, mime: String, data: List<u8>) -> (u32, u32)? ! Error {
-        let shown = if files.agent_image(mime.copy()) { files.picture_size(data) } else { none }
+        let shown = files.shown_size(mime.copy(), data)
         let path = "{i.data}/files/{sha}"
         if not fs.exists(path.copy()) {
             let part = "{path}.part"
@@ -27451,7 +27454,8 @@ impl Instance {
     }
 
     // A file an agent made: kept as the person's, and given as a file block.
-    fn agent_file(i: mut Instance, user: String, name: String, mime: String, data: List<u8>) -> Json ! Error {
+    fn agent_file(i: mut Instance, user: String, name: String, given: String, data: List<u8>) -> Json ! Error {
+        let mime = files.kept_type(given, data)
         let sha = bytes.hex(sha256(data))
         let size = i64.wrap(u64(data.len()))
         let shown = try i.keep_file(user, sha.copy(), name.copy(), mime.copy(), data)

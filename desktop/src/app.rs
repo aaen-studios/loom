@@ -33215,6 +33215,7 @@ impl ReplyDraw<'_> {
                 .child(b.text.clone())
                 .into_any_element(),
             "file" => match &b.file {
+                Some(f) if f.video() => self.video_of(i, f, show.room),
                 Some(f) => file_view(
                     p,
                     f,
@@ -33335,6 +33336,40 @@ impl ReplyDraw<'_> {
             .child(drawn)
             .child(ask_tab(self.p, real, &v.id, ask, self.this.clone()))
             .into_any_element()
+    }
+
+    /// A video sent in the chat, block `i` (docs/chat.md, "Videos"): a view of one
+    /// `<video>`, drawn by a view's own player, as wide as a picture of its shape is,
+    /// in the column and PICTURE_H, with its bar under it. Its sound goes by the message,
+    /// as a view's does.
+    #[inline(never)]
+    fn video_of(&self, i: usize, f: &model::FileRef, room: i32) -> AnyElement {
+        let Some(view) = f.video_view(&model::video_view_id(&f.file)) else {
+            return div().into_any_element();
+        };
+        let most_w = PICTURE_W
+            .min(room as f32 - 2.0 * space::XL)
+            .max(PICTURE_LEAST);
+        let wide = match f.shown_size() {
+            Some((w, h)) => fit(w, h, most_w, PICTURE_H).0.max(PICTURE_LEAST),
+            None => most_w,
+        };
+        let real = model::live_views::real_message(&self.m.id);
+        // Nothing in it acts but its player, which plays here.
+        let on_act: crate::weft::draw::OnAct = Rc::new(|_, _| {});
+        let drawn = crate::weft::draw::WeftView::new(
+            Arc::new(view),
+            None,
+            self.key(i),
+            self.p,
+            self.tint,
+            wide,
+            self.show.text_scale,
+            self.files,
+            on_act,
+        )
+        .in_message(real);
+        div().w(px(wide)).child(drawn).into_any_element()
     }
 
     /// A right click on view `view` of a kept message: the view's menu, then the
@@ -33726,7 +33761,7 @@ fn thread_part(m: &Message, parts: &[model::Part], head: bool) -> Option<usize> 
                     .view
                     .as_ref()
                     .is_some_and(|v| v.has_surface() || v.reply_card()),
-                "file" => b.file.as_ref().is_some_and(|f| !f.image()),
+                "file" => b.file.as_ref().is_some_and(|f| !f.image() && !f.video()),
                 _ => true,
             }
         }
@@ -38142,6 +38177,18 @@ fn chat_list(
                 }
                 // And its sounds may sound while it is.
                 crate::weft::audio::seen(&crate::weft::audio::key(real, &v.id));
+            }
+            // A video sent in it is a view of its own, whose player plays only on screen.
+            for f in m
+                .blocks
+                .iter()
+                .filter_map(|b| b.file.as_ref())
+                .filter(|f| f.video())
+            {
+                crate::weft::audio::seen(&crate::weft::audio::key(
+                    real,
+                    &model::video_view_id(&f.file),
+                ));
             }
         }
         let row_show = Show {
