@@ -358,7 +358,7 @@ fn find(version: String) -> (List<Merged>, List<Found>) ! Error {
                 if skipped(login.copy(), false) or has_credit(found.copy(), p.number, login.copy()) { continue }
                 add(mut found, p.number, String("contributed"), login, true, p.number)
             } else {
-                if has_credit(found.copy(), p.number, name.copy()) { continue }
+                if is_self(name.copy()) or has_credit(found.copy(), p.number, name.copy()) { continue }
                 add(mut found, p.number, String("contributed"), name, false, p.number)
             }
         }

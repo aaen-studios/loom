@@ -64,9 +64,10 @@ pub struct Rendered {
     pub people: List<Person>
 }
 
-/// Whether a login is one loom never credits: Elliot's own.
+/// Whether a login or git author name is one loom never credits: Elliot's own.
 pub fn is_self(login: String) -> bool {
-    return login.to_lower_root() == "ellipog"
+    let low = login.to_lower_root()
+    return low == "ellipog" or low == "elliot strand aaen"
 }
 
 /// The kind a credit line's sentence starts with, as `Credit.kind` has it, or empty.
