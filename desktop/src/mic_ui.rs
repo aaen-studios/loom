@@ -51,7 +51,10 @@ fn mic_line(
 impl Loom {
     /// Starts the mic dictation or live mode records from: the picked one, or the
     /// default while it isn't plugged in, which loom says once.
-    pub(super) fn start_mic(&mut self, cx: &mut Context<Self>) -> Result<Mic, String> {
+    pub(super) fn start_mic(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Result<Mic, crate::voice::Failed> {
         let picked = self.prefs.mic.clone();
         let mic = Mic::start(picked.as_ref().map(|m| m.id.as_str()))?;
         match picked {
@@ -120,7 +123,7 @@ impl Loom {
             match Mic::start(picked.as_deref()) {
                 Ok(mic) => self.meter = Some(mic),
                 Err(why) => {
-                    self.meter_why = Some(why);
+                    self.meter_why = Some(why.said);
                     cx.notify();
                 }
             }

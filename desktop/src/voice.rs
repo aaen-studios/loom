@@ -177,20 +177,23 @@ fn first_open<W, T, E>(
 }
 
 /// Why the mic didn't open, in words, and whether it was busy, which is worth another try.
-#[derive(Debug)]
-struct Failed {
-    busy: bool,
-    said: String,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failed {
+    pub busy: bool,
+    pub said: String,
 }
 
 fn failed_from(kind: cpal::ErrorKind, msg: &str) -> Failed {
     if kind == cpal::ErrorKind::DeviceNotAvailable || msg.contains("560947818") {
         return Failed::said("There's no mic.");
     }
-    Failed {
-        busy: kind == cpal::ErrorKind::DeviceBusy,
-        said: format!("The mic didn't start: {msg}"),
+    if kind == cpal::ErrorKind::DeviceBusy {
+        return Failed {
+            busy: true,
+            said: "The mic is busy. Another app may be using it.".into(),
+        };
     }
+    Failed::said(format!("The mic didn't start: {msg}"))
 }
 
 impl From<cpal::Error> for Failed {
@@ -314,13 +317,13 @@ impl Mic {
     /// Starts the mic `picked` (an `Input`'s id), or the default with none or while
     /// that one isn't plugged in, or says why it can't. The default goes through the
     /// sound server on Linux, and a busy device is tried again for under a second.
-    pub fn start(picked: Option<&str>) -> Result<Mic, String> {
+    pub fn start(picked: Option<&str>) -> Result<Mic, Failed> {
         let picked = picked.map(String::from);
         let (stop, stopped) = channel::<()>();
         let (closing, closed) = channel::<()>();
         let (to, chunks) = channel::<Vec<u8>>();
         type Opened = (u32, u16, String, bool);
-        let (said, opened) = channel::<Result<Opened, String>>();
+        let (said, opened) = channel::<Result<Opened, Failed>>();
         // The stream stays on a thread of its own, which owns it until it's stopped.
         std::thread::Builder::new()
             .name("loom-mic".into())
@@ -360,7 +363,7 @@ impl Mic {
                 let (stream, rate, channels, name) = match started {
                     Ok(s) => s,
                     Err(f) => {
-                        let _ = said.send(Err(f.said));
+                        let _ = said.send(Err(f));
                         return;
                     }
                 };
@@ -370,10 +373,10 @@ impl Mic {
                 drop(stream);
                 drop(closing);
             })
-            .map_err(|e| format!("The mic didn't start: {e}"))?;
+            .map_err(|e| Failed::said(format!("The mic didn't start: {e}")))?;
         let (rate, channels, name, fell_back) = opened
             .recv()
-            .map_err(|_| "The mic didn't start.".to_string())??;
+            .map_err(|_| Failed::said("The mic didn't start."))??;
         Ok(Mic {
             stop,
             closed,
@@ -512,11 +515,7 @@ mod tests {
     fn only_a_busy_mic_is_worth_another_try() {
         let busy = Failed::from(cpal::Error::from(cpal::ErrorKind::DeviceBusy));
         assert!(busy.busy);
-        assert_eq!(
-            busy.said,
-            "The mic didn't start: The requested device is temporarily busy. \
-             Another application or stream may be using it."
-        );
+        assert_eq!(busy.said, "The mic is busy. Another app may be using it.");
         for kind in [
             cpal::ErrorKind::DeviceNotAvailable,
             cpal::ErrorKind::PermissionDenied,
